@@ -4,7 +4,7 @@ Toffee is a cartoon cat on a phone screen. A child holds a button, says somethin
 
 Everything runs on one home computer with an NVIDIA GPU. No cloud service hears the child or reads the text. The phone only shows the page and plays the voice.
 
-It was built for a few children (ages 6 to 10) whose first language is not English. It is an early, working prototype: tested by the author on one Android phone (Firefox) and one desktop. It has not yet been used with children.
+It was built for a few children (ages 6 to 10) whose first language is not English. It is an early, working prototype on one Android phone (Firefox) and one desktop. Since November 2026, a few children use it at home on most days, with a parent's consent and an adult nearby.
 
 ## How a turn works
 
@@ -114,7 +114,7 @@ Comments refer to the author's design log. The ones that appear in the code:
 
 ## Known limits
 
-- Whisper has not been tested on children's voices. Names are its weak point (it heard "Nagpur" as "Naktur").
+- Whisper now hears children's voices in daily use, but its accuracy on them is not measured: the developer does not read the children's talk (K-P6). On an adult voice, names were its weak point (it heard "Nagpur" as "Naktur").
 - On Firefox for Android, streamed audio did not start until the whole answer arrived, so the voice is sent as one small file per sentence.
 - The model follows each rule most of the time, not every time; code checks cover the most important ones, but not all.
 - One child at a time.
