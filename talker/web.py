@@ -308,6 +308,35 @@ def split_parts(text: str) -> list:
     return [p.strip() for p in SENTENCE.split(text) if p.strip()]
 
 
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+        "fourteen fifteen sixteen seventeen eighteen nineteen").split()
+TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+# A whole number, maybe with thousands commas. Not part of a word, a decimal or a time.
+NUMBER = re.compile(r"(?<![\w.,:])\d+(?:,\d{3})*(?!\w|[.,:]\d)")
+
+
+def number_words(n: int) -> str:
+    """80 -> "eighty", 110 -> "one hundred and ten" (Indian and British English).
+    Numbers above 999,999 stay as digits."""
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + ("" if n % 10 == 0 else "-" + ONES[n % 10])
+    if n < 1000:
+        return ONES[n // 100] + " hundred" + ("" if n % 100 == 0 else " and " + number_words(n % 100))
+    if n < 1_000_000:
+        rest = n % 1000
+        return (number_words(n // 1000) + " thousand"
+                + ("" if rest == 0 else (" and " if rest < 100 else " ") + number_words(rest)))
+    return str(n)
+
+
+def say_numbers(text: str) -> str:
+    """The voice cannot read digits: in the 12 Nov test, 15 of 15 numbers in digits
+    came out wrong, and 4 of 4 numbers in words came out right."""
+    return NUMBER.sub(lambda m: number_words(int(m.group().replace(",", ""))), text)
+
+
 STRUGGLE = re.compile(r"\b(what|huh|again|repeat|pardon|(do not|don'?t|did not|didn'?t|not) understand)\b", re.I)
 
 
@@ -538,8 +567,9 @@ class Session:
         self.topic_lines, self.personal = [], set()  # for the topics at End: talk lines, personal-detail words
 
     def speak(self, text: str, feeling: str) -> dict:
-        """Start the voice on `text`; return {"id", "parts"} for GET /audio/<id>/<n>."""
-        parts = split_parts(text)
+        """Start the voice on `text`; return {"id", "parts"} for GET /audio/<id>/<n>.
+        Numbers become words here, so the screen shows what the voice says."""
+        parts = split_parts(say_numbers(text))
         turn_id = uuid.uuid4().hex[:12]
         audio = SentenceAudio(parts)
         self.audio = {k: v for k, v in list(self.audio.items())[-2:]}
