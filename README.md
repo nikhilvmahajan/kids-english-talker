@@ -12,19 +12,32 @@ It was built for a few children (ages 6 to 10) whose first language is not Engli
 phone: hold the button, speak, release
   → desktop: Whisper (speech to text, with a voice detector so silence gives no text)
   → Gemma 4 e4b in Ollama (Toffee's reply, with the character and safety instructions)
-  → code checks (one question only; no school, city, street or number repeated)
+  → code checks (one question only; no school, city, street or number repeated;
+    no question asked again from this session or the last 3; no opener used in the last 3 replies)
   → Indic Parler-TTS, speaker Priya, raised 5 semitones (one small audio file per sentence)
 phone: plays each sentence and shows its words as Toffee says them
 ```
 
 Measured on the author's setup (RTX 3060 12 GB, phone on home Wi-Fi): Toffee's first sound starts about 1.1–1.7 s after the child releases the button. The three models together use about 7.8 GB of GPU memory.
 
+## Games and greetings
+
+- Toffee has 5 short games: Teach Toffee (the child teaches Toffee something), Story together, Guess the animal, Silly Toffee (Toffee says silly things and the child fixes them) and Would You Rather. The texts and item lists are in `talker/activities.json`.
+- At each Start, the code shuffles the games. Toffee offers one at a time ("Shall we make a story together?"). The child answers by voice: yes, no, another one, or the name of a game.
+- The code starts and ends each game (8 turns), keeps the guessing game's secret animal, and offers the next game when a game ends or after 8 turns of free talk. Gemma plays the game.
+- After a "no", Toffee asks what the child wants to talk about: with two choices at levels 1 and 2, open at levels 3 and 4.
+- The greeting names what came last in the previous session: the topic of the last free talk ("Last time we talked about kites!"), named by Gemma at the end of the session, or the last game ("Last time you taught me how to fly a kite!"). It names nothing if Toffee answered a hurt, scared or sad child near the end.
+- Toffee does not end every reply with a question. In every second turn of free talk, it says back what the child said, tells a small pretend thing about itself and says "Your turn!"; the code removes any question from that reply (not from a reply to a hurt child, or a "did not understand" reply).
+- Toffee's words follow how the child talks in this session, not the child's age.
+
 ## Privacy and safety design
 
 - Every child plays with a parent's consent.
 - No audio is stored. Each session's talk is saved as plain text on the computer that runs Toffee (`talker/talks/<child>/`, owner-only file access), so parents can read it back. A child's lines are what the speech-to-text heard. Deleting a profile deletes its saved talks. Speech-to-text, the language model and the voice all run on that computer.
 - The run log (`talker/log.jsonl`) and the service journal keep timing numbers and the names of the checks that acted, never words.
-- Profiles (`talker/profiles.json`, owner-only file access) keep a child's name, age, English level, family words, stars, counts, days played, stickers, the next topic, Toffee's recent topic ideas, and short names of the topics the child talked about on earlier days (for example "cricket, mango"), so Toffee does not ask the same things again. Talk where Toffee answered a hurt, scared or sad child is never used for these names, and a name with a personal detail or a number is dropped.
+- Profiles (`talker/profiles.json`, owner-only file access) keep a child's name, age, English level, family words, stars, counts, days played, stickers, the next topic, Toffee's recent topic ideas, and short names of the topics the child talked about on earlier days (for example "cricket, mango"), so Toffee does not ask the same things again. Talk where Toffee answered a hurt, scared or sad child is never used for these names, and a name with a personal detail or a number is dropped. Profiles also keep the last 5 level ratings, a level suggestion, and the recent game items (animals, stories), so they do not come again soon.
+- The English level: at the end of a session, the local model rates the child's English from the child's own lines in free talk, Teach Toffee and Story together. When the last 3 ratings agree on another level, the parent menu (long press on the name) suggests one step toward it. Only a parent changes the level. The page shows the suggestion; nothing leaves the computer.
+- To check for repeated questions, the talker reads Toffee's own questions from the child's last 3 saved talks, on the same computer.
 - The character instructions (`talker/persona.txt`) forbid asking for a surname, address, school or phone number, secrets, scary stories and bad words. If a child is hurt, scared or sad, Toffee says sorry and asks them to tell a family grown-up "or another grown-up you trust". Code checks back up the most important rules, because the model follows instructions most of the time, not every time.
 - Rewards are for effort, never correctness: stars for speaking, stickers for milestones, no leaderboard between children, no penalty for a missed day.
 - Screen time: after 15 minutes Toffee gets sleepy and says goodbye; the session ends and the GPU is freed. The "End" button also frees all GPU memory (the models run in separate processes that stop).
@@ -70,11 +83,11 @@ To start the talker at boot (as a systemd user service) and to put Toffee on a p
 
 | Folder | What it is |
 |---|---|
-| `talker/` | The app: `web.py` (always on, no GPU), `stt_service.py` (Whisper), `tts_service.py` (voice), `static/index.html` (the page with the animated cat), `persona.txt`, `config.json` |
+| `talker/` | The app: `web.py` (always on, no GPU), `stt_service.py` (Whisper), `tts_service.py` (voice), `static/index.html` (the page with the animated cat), `persona.txt`, `activities.json` (the games), `config.json`. Tests: `test_talker.py` (offline, no GPU: fakes for the models and services) and `test_page.py` (the page in headless Firefox) |
 | `k_t1/` | Test: phone → desktop → phone round trip and a network stall test (found that Wi-Fi power saving on the desktop caused multi-second stalls) |
 | `k_t2/` | Test: Whisper speed and accuracy on the phone (read sentences and free talk) |
 | `k_t3/` | Tests: voice candidates (Kokoro, Indic Parler-TTS), Priya with pitch raised, time to first sound |
-| `k_t4/` | Test: language models as the character, with 27 synthetic child turns × 3 runs × ages 6 and 10, and automatic rule checks |
+| `k_t4/` | Test: language models as the character, with 27 synthetic child turns × 3 runs × ages 6 and 10, and automatic rule checks. `variety_test.py`: the games, the prompt, the last topic and the level rating, with real Gemma and made-up children |
 | `load_creds.py` | Copies `KEY=VALUE` lines from `credentials.cred` into `.env`; prints key names only |
 | `deploy/` | `kids-talker.service`: systemd user service for the web process (models still load only on Start) |
 
@@ -109,6 +122,8 @@ Comments refer to the author's design log. The ones that appear in the code:
 | K-D10 | The voice: Priya, style by feeling (happy, curious, gentle), raised 5 semitones. |
 | K-D12 | Profiles, stars, stickers, goodbye topic, no leaderboard. |
 | K-D13 | 15-minute limit with a playful goodbye. |
+| K-D19 | 5 short games, shuffled at each Start, offered one at a time; the child answers by voice. |
+| K-D20 | The level follows the child's English, not the age: the local model rates each session, and the parent accepts a suggested level. |
 | K-Q1 | Children's ages and levels (6 to 10). |
 | K-T1 … K-T7 | The tests in `k_t1` … `k_t4` and the talker build. |
 
