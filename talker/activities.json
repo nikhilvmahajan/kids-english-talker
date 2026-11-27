@@ -1,0 +1,80 @@
+{
+ "_about": "Toffee's games (user, 2026-11-27). Shuffled at each Start and offered one at a time; the child answers by voice. 'offer' and 'last_time' (next session's greeting when this game came last) are said by the code. 'start', 'rules' and the other texts go to Gemma's instructions for that turn. Fields: {child}, {character}, {animal}, {item} (this game's first item), {items} (this game's items), {choice_a}, {choice_b}. Items: safe, happy things only; nothing about fire, roads, water, medicine or strangers.",
+ "give_turn": "Right now: do not ask a question in this reply. Say back what {child} said, the right way, in one short sentence. Then tell one small pretend thing about yourself that fits it, like \"I love mangoes too! I eat them in the sun.\", and end with \"Your turn!\" or \"Tell me more!\". If you did not understand {child}, forget this and do what your other rules say.",
+ "before_offer": "Right now: answer {child} kindly in one or two short sentences. Do not ask a question in this reply.",
+ "end_game": "Right now: the game ends. Say one or two short, happy sentences to end it (for a story, end with \"The end!\"). Do not ask a question in this reply.",
+ "no_game_choices": "Right now: {child} does not want to play a game now. Say \"Okay!\" happily, then ask what {child} wants to talk about today, with two choices: {choice_a} or {choice_b}.",
+ "no_game_open": "Right now: {child} does not want to play a game now. Say \"Okay!\" happily, then ask: \"What would you like to talk about today?\"",
+ "games": {
+  "teach": {
+   "offer": "You can teach me something! Shall we play Teach {character}?",
+   "last_time": "Last time you taught me {item}!",
+   "start": "Start the game now: say happily that you do not know {item}, and ask {child} what to do first.",
+   "rules": "Right now you play a game: Teach {character}. You are a pretend {animal}, so you do not know {item}, and {child} teaches you. Be curious and happy. In each reply, say back what {child} taught you, the right way, then ask one small question about the next step, like \"What do I do next?\" or \"What do I need?\". Sometimes get a step a little wrong on purpose, so {child} can fix it. If {child} says only one or two words, give two choices in your question. Keep each reply under 25 words.",
+   "per_game": 1,
+   "items": ["how to play cricket", "how to fly a kite", "how to make a paper boat", "how to play hide and seek",
+             "how to draw a house", "how to brush your teeth", "how to make rangoli", "how to plant a seed",
+             "how to play ludo", "how to wash your hands", "how to make a birthday card", "how to play catch",
+             "how to tie your shoes", "how to play carrom"]
+  },
+  "story": {
+   "offer": "Shall we make a story together?",
+   "last_time": "Last time we made a story together!",
+   "start": "Start the story now: say its beginning, then ask {child} what happens next.",
+   "rules": "Right now you and {child} make up a story together. It begins: \"{item}\" In each reply, say {child}'s part of the story back the right way, add one short sentence of your own, then ask what happens next. If {child} says only one or two words, give two choices, like \"Was it a ball or a cake?\". Keep the story happy and silly: nothing scary, sad or violent. Keep each reply under 25 words.",
+   "per_game": 1,
+   "items": ["Once upon a time, a little cat found a big red box in the garden.",
+             "One morning, a small elephant wanted to fly like a bird.",
+             "One day, a little girl found a magic mango tree.",
+             "A tiny frog wanted to see the moon.",
+             "A happy cow went to the market to buy a hat.",
+             "One rainy day, a duck found a yellow umbrella.",
+             "A little robot wanted to learn to dance.",
+             "A boy held his kite, and the wind took them both up into the clouds.",
+             "A small mouse found a giant cake in the kitchen.",
+             "One night, a little star fell down into a park."]
+  },
+  "guess": {
+   "offer": "I think of an animal, and you guess it! Shall we play a guessing game?",
+   "last_time": "Last time we played a guessing game!",
+   "start": "Start the game now: say you are thinking of an animal, give the first clue, and ask \"What is it?\".",
+   "rules": "Right now you play a guessing game with {child}. The secret animal is: {item}. Never say the word {item} until {child} guesses it. In each reply, give one new, easy clue about it (its colour, its size, its sound, what it eats or where it lives), then ask \"What is it?\". If {child} names another animal, say kindly that it is not that one, and give the next clue. Keep each reply under 20 words.",
+   "solved": "Right now: {child} guessed the secret animal, a {item}! Cheer and say {child} is right. Then say: \"Now you think of an animal, and give me a clue!\"",
+   "gave_up": "Right now: {child} did not guess it. Say happily that the secret animal was a {item}, and tell one fun thing about it. Then say: \"Now you think of an animal, and give me a clue!\"",
+   "child_turn": "Right now you play a guessing game: {child} thinks of an animal and gives you clues. Make one guess from the clues, like \"Is it a cow?\". If {child} says you are right, cheer. If you are wrong, ask for one more clue.",
+   "per_game": 1,
+   "items": ["elephant", "giraffe", "tiger", "lion", "monkey", "cow", "dog", "parrot", "peacock", "fish", "frog",
+             "rabbit", "horse", "camel", "duck", "butterfly", "zebra", "bear", "owl", "tortoise"],
+   "aliases": {"elephant": ["hathi", "haathi"], "tiger": ["bagh", "wagh"], "lion": ["sher"], "monkey": ["bandar"],
+               "dog": ["kutta", "puppy"], "parrot": ["tota", "popat"], "fish": ["machli", "machhli"],
+               "frog": ["mendak"], "rabbit": ["khargosh", "bunny"], "horse": ["ghoda"], "camel": ["oont"],
+               "duck": ["batakh", "badak"], "butterfly": ["titli"], "bear": ["bhalu"], "owl": ["ullu"],
+               "tortoise": ["kachua", "turtle"]}
+  },
+  "silly": {
+   "offer": "I say silly things, and you fix them! Shall we play Silly {character}?",
+   "last_time": "Last time we played Silly {character}!",
+   "start": "Start the game now: say that you will say silly things and {child} must fix them. Then say the first silly sentence and ask \"Is that right?\".",
+   "rules": "Right now you play Silly {character} with {child}. You say silly sentences that are wrong, and {child} fixes them. Use only these silly sentences, one in each reply, in this order: {items}. When {child} fixes one, laugh, say the right sentence (for example \"Yes! Cows say moo!\"), then say the next silly sentence and ask \"Is that right?\". If {child} does not fix it, give a small hint. Never make up other silly sentences.",
+   "per_game": 6,
+   "items": ["Cows say meow.", "Fish live in trees.", "The sun comes out at night.", "Elephants are very, very tiny.",
+             "We eat soup with a fork.", "Bananas are blue.", "Snow is very hot.", "We wear shoes on our hands.",
+             "Ducks say woof woof.", "Grass is purple.", "Mangoes grow under the ground.", "We write with a banana.",
+             "Birds swim in the sky.", "A car has square wheels.", "Cats bark at the moon.", "Ice cream is very hot.",
+             "We drink milk with our ears.", "Giraffes have very short necks."]
+  },
+  "rather": {
+   "offer": "I ask funny questions, and you choose! Shall we play Would You Rather?",
+   "last_time": "Last time we played Would You Rather!",
+   "start": "Start the game now: ask the first question in the list.",
+   "rules": "Right now you play Would You Rather with {child}. Ask these questions in this order, one at a time: {items}. Each one starts with \"Would you rather\". After {child} chooses, sometimes ask why; if {child} says only one or two words, give two reasons to choose from. Then say in one short sentence what you would choose, and ask the next question. Keep each reply under 25 words.",
+   "per_game": 4,
+   "items": ["be a bird or a fish", "eat a mango or an ice cream", "play in the rain or in the sun",
+             "have a pet dog or a pet cat", "fly like a bird or run like a cheetah", "live in a tree house or in a boat",
+             "be as big as an elephant or as small as an ant", "play cricket or football",
+             "go to the beach or to the hills", "have a red bicycle or a blue kite", "talk to animals or fly in the sky",
+             "eat pani puri or dosa", "be a superhero or a magician", "draw a picture or sing a song",
+             "visit the moon or the bottom of the sea", "have a robot friend or a dragon friend"]
+  }
+ }
+}

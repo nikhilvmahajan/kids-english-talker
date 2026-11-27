@@ -330,6 +330,29 @@ async function showLevel() {
       } catch (e) { msg.textContent = e.message; save.disabled = false; }
     });
     body.append(now, sel, save, msg);
+    if (d.level_suggestion) {  // K-D20: Toffee suggests, the parent decides
+      const hint = document.createElement("div");
+      hint.textContent = `Toffee suggests: ${d.level_suggestion_label}. Its last 3 sessions agree on this.`;
+      const use = document.createElement("button");
+      use.textContent = "Use this level";
+      const keep = document.createElement("button");
+      keep.className = "small";
+      keep.textContent = "Keep the level now";
+      const post = async (path, req, done) => {
+        use.disabled = keep.disabled = true;
+        try {
+          await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+          body.textContent = done;
+        } catch (e) { msg.textContent = e.message; use.disabled = keep.disabled = false; }
+      };
+      use.addEventListener("click", () => post("level", { name, level: d.level_suggestion },
+        `Saved: ${d.level_suggestion_label}. Toffee uses it from the next Start.`));
+      keep.addEventListener("click", () => post("level_keep", { name },
+        "Kept. Toffee suggests again only after 3 more sessions agree."));
+      body.insertBefore(hint, now);
+      body.insertBefore(use, now);
+      body.insertBefore(keep, now);
+    }
   } catch (e) { body.textContent = e.message; }
 }
 
@@ -413,7 +436,8 @@ async function end(sleepy = false) {
   $("#bubble").textContent = s
     ? `${sleepy ? "Zzz… " : "Bye bye! "}Today ${s.name} said ${s.words} words and got ${s.stars} ⭐` +
       (s.stickers.length ? ` and ${s.stickers.length} new sticker${s.stickers.length > 1 ? "s" : ""}: ${s.stickers.join(", ")}` : "") +
-      `. Next time, tell Toffee about ${s.next_topic}!`
+      (s.next_topic ? `. Next time, tell Toffee about ${s.next_topic}!` : ". See you soon!") +
+      (s.level_suggestion ? ` (For the grown-up: Toffee suggests a new English level, ${s.level_suggestion}. Long press the name to see it.)` : "")
     : "Bye bye! See you soon!";
   if (r) say(r.gpu_freed === false ? "Asleep, but the GPU is still busy. Check the desktop." : "Asleep. The computer is free again.", r.gpu_freed === false);
   $("#heard").textContent = "";

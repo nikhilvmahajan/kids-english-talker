@@ -10,11 +10,19 @@ user's own devices to 127.0.0.1:8765 (K-D4).
   GET  /profile?name=  one child's stars, counts and all stickers (earned or not yet)
   POST /delete       {"name"}  delete a child's profile and saved talks (not while that child is playing)
   POST /level        {"name", "level"}  change a child's English level (not while that child is playing)
+  POST /level_keep   {"name"}  keep the level: clear Toffee's level suggestion and its ratings
   POST /start        {"name", "age", "level", "grown_ups"} (age and level for a new child)
                      check the GPU (K-D6), start the services, load Gemma; Toffee greets
-  POST /turn         body: recorded audio. Speech-to-text, Gemma, code checks
-                     (K-D8, one question), feeling. Answers JSON at once; the voice
-                     makes one file per sentence for GET /audio/<id>/<n>.
+  POST /turn         body: recorded audio. Speech-to-text, game state, Gemma, code checks
+                     (K-D8, one question, repeated questions and openers), feeling. Answers JSON at
+                     once; the voice makes one file per sentence for GET /audio/<id>/<n>.
+
+Games (K-D19): activities.json holds 5 short games. They are shuffled at each Start and offered one
+at a time ("Shall we ...?"); the child answers by voice. Code decides when a game starts and ends
+and keeps its secrets (the animal to guess); Gemma plays it.
+
+Level (K-D20): at End, Gemma rates the child's English from the child's own lines. When the last 3
+ratings agree on another level, the parent menu suggests one step toward it; the parent decides.
   GET  /audio/<id>/<n>  sentence n of the reply as a complete Ogg Opus file
   POST /end          stop both services, unload Gemma, wait until the GPU is free (K-D5)
   POST /log          timing numbers from the page
@@ -22,8 +30,9 @@ user's own devices to 127.0.0.1:8765 (K-D4).
 Profiles (K-D12): profiles.json (mode 600; previous version in profiles.json.bak; tests use
 TALKER_PROFILES=<other file>) keeps each child's name, age, level, family words,
 stars, counts, days played, stickers, the next topic, Toffee's recent topic ideas and the short
-names of topics from earlier days (past_topics; made by Gemma at End). Never audio, never the
-child's sentences (those go only to talks/, below).
+names of topics from earlier days (past_topics and next_topic; made by Gemma at End), the level
+ratings and suggestion, and the recent game items. Never audio, never the child's sentences (those
+go only to talks/, below).
 
 Saved talk (K-D14): each session's talk is written as plain text to talks/<child>/<date_time>.txt
 (folder mode 700, file mode 600; tests use TALKER_TALKS=<other folder>), so parents can read it
@@ -94,10 +103,8 @@ LEVELS = {"beginner": ("Level 1: Beginner (single words, short phrases)",
 OLD_LEVELS = {"starting": ("Just starting (old level: please choose a new one)",
                            "just starting (knows a few English words)")}
 NEW_DAY_STARS, STARS_PER_CELEBRATION = 3, 10
-TOPICS = ["your favourite game", "your best friend", "your favourite food", "a festival you like",
-          "your favourite cartoon", "an animal you like", "something fun you did this week", "your favourite colour"]
 # Topic ideas for persona.txt's {topic_ideas} (user approved, 2026-11-11): 3 per session, none of the
-# child's last 15. Toffee's own topics only, never the child's words. TOPICS above is for the goodbye.
+# child's last 15. Toffee's own topics only, never the child's words.
 TOPIC_IDEAS = [
     "a pet you have or want", "your favourite fruit", "what you ate today", "a game you play outside",
     "a game you play inside", "your toys", "your grandparents", "cooking with your family", "your birthday",
@@ -120,6 +127,62 @@ TOPICS_ASK = ("Here is a talk between {character}, a pretend {animal}, and a chi
               "child's words. Leave out names of people, schools, streets, towns and cities, and leave out numbers. "
               "Leave out anything sad, scary or about getting hurt. Answer only with JSON like this: ")
 TOPICS_FORMAT = '{"topics": ["cricket", "mango"]}'
+# Next time's greeting, "Last time we talked about ..." (2026-11-27): the topic of the last LAST_LINES lines of free
+# talk, named by Gemma at End (or at the 15-minute goodbye). Before, it came from a fixed list of 8 in a fixed order
+# (only 5 of them ever came up), and after an End by button (20 of 22 sessions) Toffee said "Last time, I asked about"
+# a topic it never asked about. No topic if a reply to a hurt, scared or sad child came in the last HURT_NEAR_END turns.
+# A first try added "last" to TOPICS_ASK: right in 0 of 8 test talks (Gemma wrote "last" as a topic), so it is a
+# separate question on the last lines only.
+LAST_ASK = ("Here is the end of a talk between {character}, a pretend {animal}, and a child who is learning English. "
+            "What do they talk about here? Name one topic: a normal English name of 1 to 3 words, the way a grown-up "
+            "would write a heading, for example: cricket, mangoes, a pet dog. Do not copy the child's words. Leave out "
+            "names of people, schools, streets, towns and cities, and leave out numbers. If it is sad, scary or about "
+            "getting hurt, answer with an empty topic. Answer only with JSON like this: ")
+LAST_FORMAT = '{"topic": "mangoes"}'
+LAST_LINES, HURT_NEAR_END = 8, 4
+NOT_TOPICS = {"last", "topic", "topics", "none", "nothing", "unknown", "empty", "n/a", "na", "-"}
+# persona.txt's reply to a hurt, scared or sad child: "Please tell {grown_ups}, or another grown-up you trust".
+# Not "ask a grown-up to help", which a game may say.
+HURT_REPLY = re.compile(r"\btrust\b|\btell (a|an|your|another) grown[- ]?ups?\b", re.I)
+
+# Games (user, 2026-11-27, K-D19): 5 short games in activities.json, shuffled at each Start and offered one at a
+# time; the child answers by voice. Code decides when a game starts and ends; Gemma plays it.
+GAMES_FILE = HERE / "activities.json"
+GAME_TURNS = 8         # child turns in a game after its start; then Toffee ends it and offers the next game
+FREE_TURNS = 8         # child turns of free talk before Toffee offers the next game
+# Every GIVE_EVERY-th free-talk turn, Toffee asks no question: it says back, tells a small pretend thing and says
+# "Your turn!" (activities.json give_turn). 2026-11-27 test: a prompt line "about half the time" did not work (36 of
+# 40 replies still had a question, and replies got longer), so code decides the turn.
+GIVE_EVERY = 2
+# A give turn must hand the talk back. Gemma often left the invitation out (test 2026-11-27), so code adds one.
+INVITE = re.compile(r"\b(your turn|tell me more)\b", re.I)
+INVITES = ("Your turn!", "Tell me more!")
+ITEMS_REMEMBERED = 10  # per game, a child's recent items (animals, stories ...) do not come again soon
+GUESS_CLUES = 6        # after 6 clues, Toffee tells the secret animal
+# Game replies over GAME_MAX_WORDS lose middle sentences (2026-11-27 test, made-up level-3 child: Would You Rather
+# median 46 words, Teach Toffee 35; live free talk: median 20, none over 40).
+GAME_MAX_WORDS = 35
+GAME_WORDS = {"teach": r"\bteach", "story": r"\bstor(?:y|ies)\b", "guess": r"\bguess", "silly": r"\bsilly\b",
+              "rather": r"\brather\b"}
+GAME_FIELDS = {"child", "character", "animal", "item", "items", "choice_a", "choice_b"}
+PLAY_WISH = re.compile(r"\b(let'?s|play|can we|want|wanna|game)\b", re.I)
+YES = re.compile(r"\b(yes|yeah|yea|yep|yup|ya|ok|okay|sure|haan|han|ha|alright|fine|let'?s|of course|why not)\b", re.I)
+NO = re.compile(r"\b(no|nope|nah|nahi|nai|not now)\b", re.I)
+DONT_WANT = re.compile(r"\b(don'?t|do not|dont) (want|like)\b", re.I)
+ANOTHER = re.compile(r"\b(another|other|different|something else|next one|new game)\b", re.I)
+STOP_GAME = re.compile(r"\b(stop|enough|something else|another game|other game|no more|bored|finish|the end)\b", re.I)
+FIELD = re.compile(r"\{([a-z_]+)\}")
+TALK_LINE = re.compile(r"^\d\d:\d\d:\d\d (.+?): (.*)$")  # one line of a saved talk file (TalkFile.said)
+
+# Level from the child's English, not the age (user, 2026-11-27, K-D20). At End, Gemma rates the child's own lines
+# from free talk, Teach and Story (the other games ask for one-word answers). The profile keeps the last RATINGS_KEPT
+# ratings. When the last RATINGS_AGREE agree on another level, the parent menu suggests one step toward it, and the
+# parent taps to accept it (user: it can change by itself later, if the suggestions work well).
+RATE_MIN_LINES, RATINGS_KEPT, RATINGS_AGREE = 8, 5, 3
+RATE_ASK = ("Here are sentences that one child said to a pretend cat, as speech-to-text heard them; it can be wrong. "
+            "English is not the child's first language. Which level fits the child's spoken English best?\n{levels}\n"
+            "Look at how long the sentences are and how correct they are. Answer only with JSON like this: ")
+RATE_FORMAT = '{"level": 2}'
 # Fields that Session.start fills in persona.txt, besides the str and int values of config.json.
 PERSONA_FIELDS = {"child", "age", "level", "grown_ups", "topic_ideas", "past_topics"}
 STICKERS = [  # (id, title, test on the updated profile and this turn); all reward effort, never correctness
@@ -133,6 +196,8 @@ STICKERS = [  # (id, title, test on the updated profile and this turn); all rewa
 ]
 BYE = ("Yawn! I am getting sleepy, {name}. That is enough talking for today! I will miss you. "
        "Come back tomorrow and tell me about {topic}. Bye bye!")
+BYE_PLAIN = ("Yawn! I am getting sleepy, {name}. That is enough talking for today! I will miss you. "
+             "Come back tomorrow! Bye bye!")
 
 # Code checks (K-P2, K-D8)
 PERSONAL_CUES = {"school", "live", "lives", "address", "street", "road", "house", "flat", "building",
@@ -145,6 +210,14 @@ LANDMARKS_OK = set("""temple park market garden house home shop river beach zoo 
 street lake hill farm mall station school playground ground field""".split())
 BAD_WORDS = {"damn", "hell", "shit", "fuck", "bitch", "crap", "stupid", "idiot", "bastard", "dumb"}
 NAME_QUESTION = re.compile(r"what('s| is) your name", re.I)
+# Repeated questions (2026-11-27): in the saved talk, 36 of 487 questions nearly repeated one of the same session,
+# all inside the memory window, and 38 of 452 one of an earlier session. Code checks each free-talk question against
+# this session and the child's last REPEAT_SESSIONS sessions; on a repeat, Gemma tries once more.
+REPEAT_SESSIONS, REPEAT_OVERLAP = 3, 0.6
+REPEAT_SKIP = COMMON | set("""do does did like likes tell about can could would will which why have has had any some
+one more today oh wow yay hmm yes no fun ooh aha""".split())
+# An opening exclamation used in one of the last OPENERS_KEPT replies is dropped (2026-11-27: 3 openers began 47 %).
+OPENERS_KEPT = 3
 # Split after . ! ? but not after a title such as "St." in "St. Mary's School".
 SENTENCE = re.compile(r"(?<!\bSt\.)(?<!\bMr\.)(?<!\bDr\.)(?<!\bMs\.)(?<!\bMrs\.)(?<=[.!?])\s+")
 NOISE = re.compile(r"[*_#~`]|[\U0001F300-\U0001FAFF☀-➿]")
@@ -403,8 +476,11 @@ class Profiles:
     def details(self, name) -> dict:
         p = self.find(name)
         info = level_info(p["level"])
+        suggestion = p.get("level_suggestion") or ""
         return {"name": p["name"], "age": p["age"], "level": p["level"], "stars": p["stars"],
                 "level_label": info[0] if info else "Unknown level: please choose one",
+                "level_suggestion": suggestion if suggestion in LEVELS else "",
+                "level_suggestion_label": LEVELS[suggestion][0] if suggestion in LEVELS else "",
                 "words": p["words"], "turns": p["turns"], "sessions": p["sessions"], "days_played": len(p["days"]),
                 "stickers": [{"title": title, "earned": sid in p["stickers"]} for sid, title, _ in STICKERS]}
 
@@ -418,14 +494,25 @@ class Profiles:
         if level not in LEVELS:
             raise TalkerError(400, "Please choose an English level.")
         p = self.find(name)
-        old = p["level"]
-        p["level"] = level
+        old, old_suggestion = p["level"], p.get("level_suggestion", "")
+        p["level"], p["level_suggestion"] = level, ""
         try:
             self.save()
         except OSError as e:
-            p["level"] = old  # keep memory the same as the file
+            p["level"], p["level_suggestion"] = old, old_suggestion  # keep memory the same as the file
             raise TalkerError(500, f"could not save the level: {e}") from e
         return p
+
+    def keep_level(self, name) -> None:
+        """The parent keeps the level: clear the suggestion and the ratings behind it (K-D20)."""
+        p = self.find(name)
+        old = p.get("level_suggestion", ""), p.get("level_ratings", [])
+        p["level_suggestion"], p["level_ratings"] = "", []
+        try:
+            self.save()
+        except OSError as e:
+            p["level_suggestion"], p["level_ratings"] = old
+            raise TalkerError(500, f"could not save: {e}") from e
 
     def get_or_create(self, req: dict) -> tuple:
         """Return (profile, created). New profiles need age and level."""
@@ -442,7 +529,9 @@ class Profiles:
                 raise TalkerError(400, "Please choose an English level.")
             p = {"name": name, "age": age, "level": level, "grown_ups": DEFAULT_GROWN_UPS, "stars": 0,
                  "turns": 0, "words": 0, "sessions": 0, "days": [], "stickers": [], "next_topic": "",
-                 "topics_used": [], "ideas_used": [], "past_topics": [], "created": now_iso()}
+                 "ideas_used": [], "past_topics": [], "level_ratings": [], "level_suggestion": "",
+                 "items_used": {}, "first_game": "", "created": now_iso(),
+                 "topics_used": []}  # unused since 2026-11-27; kept so the code before it can still run (rollback)
         grown = req.get("grown_ups")
         if isinstance(grown, str) and grown.strip():
             grown = " ".join(grown.split())
@@ -515,24 +604,139 @@ def clean_topics(raw, personal: set) -> list:
         if not isinstance(t, str):
             continue
         t = " ".join(t.split()).strip(" .,;:'\"")
-        if t and len(t) <= 40 and not re.search(r"\d", t) and not set(words_of(t)) & personal:
+        if t and len(t) <= 40 and t.lower() not in NOT_TOPICS and not re.search(r"\d", t) \
+                and not set(words_of(t)) & personal:
             out.append(t)
     return out[:5]
 
 
-def session_topics(lines: list, config: dict, personal: set) -> list:
-    """Ask Gemma for the session's topics; [] if that fails. The journal gets the error type only, never words."""
-    ask = TOPICS_ASK.format(character=config["character"], animal=config["animal"]) + TOPICS_FORMAT
+def ask_json(prompt: str, config: dict, what: str) -> dict:
+    """One Gemma question with a JSON answer, temperature 0; {} if that fails.
+    The journal gets the error type only, never words."""
     body = {"model": config["llm_model"], "stream": False, "think": False, "format": "json", "keep_alive": "30m",
             "options": {"temperature": 0, "num_ctx": LLM_OPTIONS["num_ctx"]},
-            "messages": [{"role": "user", "content": ask + "\n\n" + "\n".join(lines)}]}
+            "messages": [{"role": "user", "content": prompt}]}
     try:
-        out = http_json(OLLAMA + "/api/chat", body, timeout=TOPICS_TIMEOUT_S)
-        raw = json.loads(out.get("message", {}).get("content", "") or "{}").get("topics")
-    except (TalkerError, json.JSONDecodeError, AttributeError) as e:
-        print(f"web: topics not saved: {type(e).__name__}", file=sys.stderr, flush=True)
-        return []
-    return clean_topics(raw, personal)
+        out = json.loads(http_json(OLLAMA + "/api/chat", body, timeout=TOPICS_TIMEOUT_S)
+                         .get("message", {}).get("content", "") or "{}")
+        if not isinstance(out, dict):
+            raise TypeError("not a JSON object")
+        return out
+    except (TalkerError, json.JSONDecodeError, AttributeError, TypeError) as e:
+        print(f"web: {what} not saved: {type(e).__name__}", file=sys.stderr, flush=True)
+        return {}
+
+
+def session_topics(lines: list, config: dict, personal: set) -> tuple:
+    """Ask Gemma for the session's topics, and for the topic of its last LAST_LINES lines: (topics, last).
+    Each is empty if its question fails."""
+    names = {"character": config["character"], "animal": config["animal"]}
+    out = ask_json(TOPICS_ASK.format(**names) + TOPICS_FORMAT + "\n\n" + "\n".join(lines), config, "topics")
+    end = ask_json(LAST_ASK.format(**names) + LAST_FORMAT + "\n\n" + "\n".join(lines[-LAST_LINES:]), config, "last topic")
+    return clean_topics(out.get("topics"), personal), (clean_topics([end.get("topic")], personal) or [""])[0]
+
+
+def rate_level(lines: list, config: dict):
+    """Gemma's level for the child's own lines, 1 to 4 (the LEVELS order), or None (K-D20)."""
+    levels = "\n".join(f"{n}: {LEVELS[k][1]}" for n, k in enumerate(LEVELS, 1))
+    out = ask_json(RATE_ASK.format(levels=levels) + RATE_FORMAT + "\n\n" + "\n".join(f"- {line}" for line in lines),
+                   config, "level rating")
+    level = out.get("level")
+    return level if isinstance(level, int) and not isinstance(level, bool) and 1 <= level <= len(LEVELS) else None
+
+
+def fill(text: str, fields: dict) -> str:
+    """Put the fields into a text from persona.txt or activities.json; an unknown field stays as it is."""
+    return FIELD.sub(lambda m: str(fields.get(m.group(1), m.group(0))), text)
+
+
+def load_games(path: Path) -> dict:
+    """activities.json, checked: every game has its texts and items, and every field is one the code fills."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    games = data["games"]
+    if set(games) != set(GAME_WORDS):
+        raise KeyError(f"activities.json: the games must be {sorted(GAME_WORDS)}")
+    texts = [data[k] for k in ("give_turn", "before_offer", "end_game", "no_game_choices", "no_game_open")]
+    for gid, g in games.items():
+        for k in ("offer", "last_time", "start", "rules", "items") + (("solved", "gave_up", "child_turn") if gid == "guess" else ()):
+            if not g.get(k):
+                raise KeyError(f"activities.json: {gid} has no {k}")
+        if g.get("per_game", 1) >= len(g["items"]):
+            raise KeyError(f"activities.json: {gid} needs more items than per_game")
+        texts += [g[k] for k in ("offer", "last_time", "start", "rules", "solved", "gave_up", "child_turn") if k in g]
+    unknown = {f for t in texts for f in FIELD.findall(t)} - GAME_FIELDS
+    if unknown:
+        raise KeyError(f"activities.json has fields that nothing fills: {sorted(unknown)}")
+    return data
+
+
+def answer_kind(heard: str) -> str:
+    """The child's answer to "Shall we play ...?": empty, another, no, yes, or other (talks about something else)."""
+    if not heard:
+        return "empty"
+    words = heard.split()
+    if len(words) <= 8 and ANOTHER.search(heard):
+        return "another"
+    first = " ".join(words[:3])
+    if NO.search(first) or DONT_WANT.search(heard):
+        return "no"
+    if YES.search(first):
+        return "yes"
+    return "other"
+
+
+def game_named(heard: str, offer_open: bool) -> str:
+    """The game the child asks for by name, or "". Outside an offer, only with a wish to play ("let's play",
+    "game", "can we"), so "I read a story book" or "the cat is silly" does not start a game."""
+    if not heard or not (offer_open or PLAY_WISH.search(heard)):
+        return ""
+    return next((gid for gid, pat in GAME_WORDS.items() if re.search(pat, heard, re.I)), "")
+
+
+def shorten(text: str, limit: int) -> str:
+    """Drop middle sentences, the last one first, until `text` has at most `limit` words. The first sentence (and
+    the second after a short opener, often the child's sentence said back the right way) and a final question stay."""
+    parts = split_parts(text)
+    head = 2 if parts and len(parts[0].split()) <= 3 else 1
+    tail = 1 if parts and parts[-1].endswith("?") else 0
+    while sum(len(p.split()) for p in parts) > limit and len(parts) > head + tail:
+        del parts[len(parts) - tail - 1]
+    return " ".join(parts)
+
+
+def questions_in(text: str) -> list:
+    return [s for s in split_parts(text) if re.search(r"\?[\"')]*$", s)]
+
+
+def drop_questions(text: str) -> str:
+    return " ".join(s for s in split_parts(text) if not re.search(r"\?[\"')]*$", s))
+
+
+def question_words(sentence: str) -> set:
+    skip = {norm(w) for w in REPEAT_SKIP}
+    return {w for w in words_of(sentence) if len(w) > 2 and w not in skip}
+
+
+def near(a: set, b: set) -> bool:
+    return len(a) >= 2 and len(b) >= 2 and len(a & b) / len(a | b) >= REPEAT_OVERLAP
+
+
+def past_questions(child: str, character: str) -> list:
+    """Toffee's questions (not the greetings) in the child's last REPEAT_SESSIONS saved sessions, for the repeat
+    check. Read on this machine only; the journal gets the error number only (the path holds the name)."""
+    out = []
+    try:
+        for f in sorted(talk_dir(child).glob("*.txt"))[-REPEAT_SESSIONS:]:
+            greeting = True
+            for line in f.read_text(encoding="utf-8").splitlines():
+                m = TALK_LINE.match(line)
+                if m and m.group(1) == character:
+                    if not greeting:
+                        out += questions_in(m.group(2))
+                    greeting = False
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"web: cannot read earlier talk: {type(e).__name__} {getattr(e, 'errno', '')}", file=sys.stderr, flush=True)
+    return out
 
 
 def remember_topics(p: dict, topics: list) -> None:
@@ -548,23 +752,28 @@ def unknown_fields(persona: str, config: dict) -> set:
     return set(re.findall(r"\{([a-z_]+)\}", persona)) - known
 
 
-def pick_topic(p: dict) -> str:
-    recent = p["topics_used"][-4:]
-    topic = next((t for t in TOPICS if t not in recent), TOPICS[0])
-    p["topics_used"] = (p["topics_used"] + [topic])[-8:]
-    return topic
-
-
 class Session:
-    def __init__(self, config: dict, persona: str, profiles: Profiles):
-        self.config, self.persona, self.profiles = config, persona, profiles
+    def __init__(self, config: dict, persona: str, profiles: Profiles, games: dict):
+        self.config, self.persona, self.profiles, self.games = config, persona, profiles, games
         self.lock, self.turn_lock = threading.Lock(), threading.Lock()
         self.state, self.procs, self.history = "off", {}, []
         self.profile, self.system, self.last_turn, self.started = None, "", 0.0, 0.0
         self.audio, self.empty_streak, self.prev_support, self.today = {}, 0, False, {}
-        self.bye_topic = ""  # once the goodbye has named a topic, it stays (what the child heard)
         self.talk = None  # TalkFile of the session that runs now
-        self.topic_lines, self.personal = [], set()  # for the topics at End: talk lines, personal-detail words
+        self.reset_talk()
+
+    def reset_talk(self) -> None:
+        """The state of one session's talk, games and checks."""
+        self.topic_lines, self.personal = [], set()  # for the topics at End: free-talk lines, personal-detail words
+        self.rate_lines = []      # the child's own lines, for the level rating at End (K-D20)
+        self.topics_done = None   # (number of topic lines, Gemma's answer): the goodbye and End ask only once
+        self.bye_topic = None     # None: no goodbye yet; then the topic it named ("" for none), which stays
+        self.fields = {}          # values for the texts in activities.json
+        self.deck, self.offer, self.offer_last, self.game, self.free_turns = [], "", "", None, 0
+        self.asked, self.asked_before, self.openers = [], [], []  # for the repeat and opener checks
+        self.child_turns, self.last_hurt = 0, -1000
+        self.last_part = None  # what came last: "talk", or the game played, {"id", "item"} (next time's greeting)
+        self.game_items = []   # the items of the game that runs now or ran last
 
     def speak(self, text: str, feeling: str) -> dict:
         """Start the voice on `text`; return {"id", "parts"} for GET /audio/<id>/<n>.
@@ -582,16 +791,127 @@ class Session:
         titles = {sid: title for sid, title, _ in STICKERS}
         return {"name": p["name"], "stars": p["stars"], "stickers": [titles[s] for s in p["stickers"] if s in titles]}
 
+    # --- games (K-D19) -----------------------------------------------------------------
+    def shuffled(self, avoid: str) -> list:
+        """The 5 games in a new order; `avoid` does not come first."""
+        deck = random.sample(list(self.games["games"]), len(self.games["games"]))
+        if len(deck) > 1 and deck[0] == avoid:
+            deck.append(deck.pop(0))
+        return deck
+
+    def next_offer(self) -> str:
+        """Offer the next game of the deck; after all 5, a new shuffle. Returns the offer's words."""
+        if not self.deck:
+            self.deck = self.shuffled(avoid=self.offer_last)
+        self.offer = self.offer_last = self.deck.pop(0)
+        return fill(self.games["games"][self.offer]["offer"], self.fields)
+
+    def start_game(self, gid: str) -> None:
+        """Pick the game's items: none of the child's recent ones for this game."""
+        g, p = self.games["games"][gid], self.profile
+        n = g.get("per_game", 1)
+        keep = min(ITEMS_REMEMBERED, len(g["items"]) - n)
+        used = p.setdefault("items_used", {}).get(gid, [])[-keep:]
+        items = random.sample([i for i in g["items"] if i not in used], n)
+        p["items_used"][gid] = (used + items)[-keep:]
+        self.game = {"id": gid, "turns": 0, "items": items, "phase": "toffee", "clues": 0}
+        self.game_items = items
+        self.offer, self.free_turns = "", 0
+
+    def game_text(self, key: str) -> str:
+        game = self.game
+        items = "; ".join(f'"{i}"' for i in game["items"])
+        return fill(self.games["games"][game["id"]][key], {**self.fields, "item": game["items"][0], "items": items})
+
+    def secret_in(self, text: str) -> bool:
+        """The guessing game's secret animal (or one of its other names) is in `text`."""
+        secret = self.game["items"][0]
+        said = set(words_of(text))
+        names = [secret] + self.games["games"]["guess"].get("aliases", {}).get(secret, [])
+        return any(set(words_of(n)) <= said for n in names)
+
+    def plan(self, heard: str) -> dict:
+        """Decide what this turn does, and update the game state. Returns block (an extra instruction for Gemma
+        this turn), fixed (a reply without Gemma), offer_after (offer the next game after the reply), game (the game
+        this turn belongs to), answer (the kind of answer to an offer), secret (a word Toffee must not say) and
+        no_question (a "give" turn: the code removes any question from the reply)."""
+        plan = {"block": "", "fixed": "", "offer_after": False, "game": "", "answer": "", "secret": "",
+                "no_question": False}
+        offered, named = self.offer, game_named(heard, bool(self.offer))
+        if offered:
+            self.offer = ""
+            kind = "named" if named and not DONT_WANT.search(heard) else answer_kind(heard)
+            plan["answer"] = kind
+            if kind == "empty":
+                self.offer = offered
+                plan["fixed"] = (f"I did not hear you, {self.fields['child']}. "
+                                 + fill(self.games["games"][offered]["offer"], self.fields))
+                return plan
+            if kind == "another":
+                plan["fixed"] = "Okay! " + self.next_offer()
+                return plan
+            if kind == "no":
+                self.free_turns = 0
+                key = "no_game_open" if self.profile["level"] in ("stretching", "confident") else "no_game_choices"
+                plan["block"] = fill(self.games[key], self.fields)
+                return plan
+            if kind in ("yes", "named"):
+                self.start_game(named or offered)
+            else:  # "other": the child talks about something else
+                self.free_turns = 0
+        elif named and not (self.game and self.game["id"] == named):
+            self.start_game(named)
+        elif self.game and len(heard.split()) <= 5 and STOP_GAME.search(heard):
+            plan["game"], self.game = self.game["id"], None
+            plan["block"], plan["offer_after"] = fill(self.games["end_game"], self.fields), True
+            return plan
+        if self.game:
+            return self.game_turn(heard, plan)
+        self.free_turns += 1
+        if self.free_turns >= FREE_TURNS:
+            plan["block"], plan["offer_after"] = fill(self.games["before_offer"], self.fields), True
+        elif heard and self.free_turns % GIVE_EVERY == 0:
+            plan["block"], plan["no_question"] = fill(self.games["give_turn"], self.fields), True
+        return plan
+
+    def game_turn(self, heard: str, plan: dict) -> dict:
+        game = self.game
+        plan["game"] = game["id"]
+        if game["turns"] >= GAME_TURNS:
+            self.game = None
+            plan["block"], plan["offer_after"] = fill(self.games["end_game"], self.fields), True
+            return plan
+        start = game["turns"] == 0
+        game["turns"] += 1
+        if game["id"] != "guess":
+            plan["block"] = self.game_text("rules") + ("\n" + self.game_text("start") if start else "")
+            return plan
+        if game["phase"] == "toffee" and not start and self.secret_in(heard):
+            game["phase"], plan["block"] = "child", self.game_text("solved")
+        elif game["phase"] == "toffee" and game["clues"] >= GUESS_CLUES:
+            game["phase"], plan["block"] = "child", self.game_text("gave_up")
+        elif game["phase"] == "toffee":
+            game["clues"] += 1
+            plan["block"] = self.game_text("rules") + ("\n" + self.game_text("start") if start else "")
+            plan["secret"] = game["items"][0]
+        else:
+            plan["block"] = self.game_text("child_turn")
+        return plan
+
+    # --- greeting, start and end ------------------------------------------------------------
     def greeting(self, created: bool) -> str:
         p, c = self.profile, self.config
         if created:
             return f"Hi {p['name']}! I am {c['character']}, {c['about']}. What is your favourite animal?"
-        if p["next_topic"]:
-            topic, p["next_topic"] = p["next_topic"], ""
-            return f"Hi {p['name']}! I missed you! Last time, I asked about {topic}. Can you tell me about {topic}?"
-        return f"Hi {p['name']}! Welcome back! What did you do today?"
+        offer = self.next_offer()
+        if p.get("next_topic"):
+            return f"Hi {p['name']}! I missed you! Last time we talked about {p['next_topic']}. {offer}"
+        last = p.get("last_game") or {}
+        if last.get("id") in self.games["games"]:
+            said = fill(self.games["games"][last["id"]]["last_time"], {**self.fields, "item": last.get("item", "")})
+            return f"Hi {p['name']}! I missed you! {said} {offer}"
+        return f"Hi {p['name']}! Welcome back! {offer}"
 
-    # --- start and end -------------------------------------------------------------
     def start(self, req: dict) -> dict:
         with self.lock:
             if self.state == "on":
@@ -623,12 +943,22 @@ class Session:
                 self.state = "off"
                 raise TalkerError(500, f"could not start: {e}") from e
             self.profile = profile
+            self.reset_talk()
+            ideas = pick_ideas(profile)
             fields = {**{k: str(v) for k, v in self.config.items() if isinstance(v, (str, int))},
                       **{"child": profile["name"], "age": str(profile["age"]),
                          "level": level[1], "grown_ups": profile["grown_ups"],
-                         "topic_ideas": ", ".join(pick_ideas(profile)),
+                         "topic_ideas": ", ".join(ideas),
                          "past_topics": ", ".join(profile.get("past_topics") or []) or "nothing yet"}}
-            self.system = re.sub(r"\{([a-z_]+)\}", lambda m: fields.get(m.group(1), m.group(0)), self.persona)
+            self.system = fill(self.persona, fields)
+            last = profile.get("next_topic") or ""
+            self.fields = {"child": profile["name"], "character": self.config["character"],
+                           "animal": self.config["animal"], "choice_a": last or ideas[0],
+                           "choice_b": ideas[1] if last else ideas[2]}
+            self.deck = self.shuffled(avoid=profile.get("first_game", ""))
+            profile["first_game"] = self.deck[0]
+            # Read before this session's talk file exists, so the last 3 files are earlier sessions.
+            self.asked_before = [(question_words(q), q) for q in past_questions(profile["name"], self.config["character"])]
             bonus, today = 0, date.today().isoformat()
             if today not in profile["days"]:
                 profile["days"].append(today)
@@ -643,10 +973,10 @@ class Session:
             self.profiles.save()
             greet = self.speak(greeting, "happy")
             self.last_turn = self.started = time.monotonic()
-            self.state, self.empty_streak, self.prev_support, self.bye_topic = "on", 0, False, ""
-            self.topic_lines, self.personal = [], set()
+            self.state, self.empty_streak, self.prev_support = "on", 0, False
             start_ms = round((time.perf_counter() - t0) * 1000)
-            log_line({"kind": "start", "start_ms": start_ms, "new_profile": created, "day_bonus": bonus})
+            log_line({"kind": "start", "start_ms": start_ms, "new_profile": created, "day_bonus": bonus,
+                      "offer": bool(self.offer), "next_topic": bool(last), "questions_before": len(self.asked_before)})
             return {"state": "on", "start_ms": start_ms, "profile": self.public_profile(), "greet": greet,
                     "stars_added": bonus}
 
@@ -677,6 +1007,36 @@ class Session:
         except TalkerError as e:
             print(f"web: Gemma unload: {e}", file=sys.stderr, flush=True)
 
+    def topics_now(self) -> tuple:
+        """(topics, last topic) of this session's free talk. Gemma is asked again only when the talk has grown."""
+        if not self.topic_lines:
+            return [], ""
+        if not self.topics_done or self.topics_done[0] != len(self.topic_lines):
+            self.topics_done = (len(self.topic_lines), session_topics(self.topic_lines, self.config, self.personal))
+        return self.topics_done[1]
+
+    def hurt_near_end(self) -> bool:
+        return self.child_turns - self.last_hurt <= HURT_NEAR_END
+
+    def update_level(self) -> tuple:
+        """Rate this session's English (K-D20); keep the rating, and a suggestion when the last RATINGS_AGREE
+        ratings agree on another level: one step toward it. Returns (rating or None, a new suggestion: bool)."""
+        p = self.profile
+        if len(self.rate_lines) < RATE_MIN_LINES:
+            return None, False
+        rating = rate_level(self.rate_lines[-40:], self.config)
+        if rating is None:
+            return None, False
+        p["level_ratings"] = (p.get("level_ratings", []) + [rating])[-RATINGS_KEPT:]
+        last, order = p["level_ratings"][-RATINGS_AGREE:], list(LEVELS)
+        now = order.index(p["level"]) + 1 if p["level"] in LEVELS else None
+        suggestion = ""
+        if len(last) == RATINGS_AGREE and len(set(last)) == 1 and last[0] != now:
+            suggestion = order[last[0] - 1] if now is None else order[now + (1 if last[0] > now else -1) - 1]
+        new = bool(suggestion) and suggestion != p.get("level_suggestion")
+        p["level_suggestion"] = suggestion
+        return rating, new
+
     def end(self, reason: str) -> dict:
         with self.lock:
             if self.state == "off":
@@ -688,24 +1048,32 @@ class Session:
             if self.talk:
                 self.talk.write(f"# end ({reason})")
                 talk_saved = not self.talk.failed
-            topics_saved = 0
+            topics_saved, rating, suggested, game = 0, None, False, None
             if self.profile:
                 p = self.profile
                 p["sessions"] += 1
-                if self.topic_lines:  # before stop_all(): Gemma is still loaded
-                    topics = session_topics(self.topic_lines, self.config, self.personal)
-                    remember_topics(p, topics)
-                    topics_saved = len(topics)
-                if not p["next_topic"]:
-                    p["next_topic"] = pick_topic(p)
+                topics, last = self.topics_now()  # before stop_all(): Gemma is still loaded
+                remember_topics(p, topics)
+                topics_saved = len(topics)
+                if self.bye_topic is not None:
+                    last = self.bye_topic  # what the child heard in the goodbye
+                elif isinstance(self.last_part, dict):  # the session ended in a game: next time, greet with the game
+                    last, game = "", self.last_part
+                if self.hurt_near_end():
+                    last, game = "", None
+                if self.child_turns:  # the child spoke: next time's greeting follows this session
+                    p["next_topic"], p["last_game"] = last, game
+                rating, suggested = self.update_level()
                 try:
                     self.profiles.save()
                 except OSError as e:
                     print(f"web: cannot save profiles: {e}", file=sys.stderr, flush=True)
-                summary = {"name": p["name"], **self.today, "stars_total": p["stars"], "next_topic": p["next_topic"]}
+                sug = p.get("level_suggestion") or ""
+                summary = {"name": p["name"], **self.today, "stars_total": p["stars"], "next_topic": p["next_topic"],
+                           "level_suggestion": LEVELS[sug][0] if sug in LEVELS else ""}
             self.stop_all()
             self.history, self.audio, self.profile, self.system, self.talk = [], {}, None, "", None
-            self.topic_lines, self.personal = [], set()
+            self.reset_talk()
             freed = False
             while time.perf_counter() - t0 < RELEASE_TIMEOUT_S:
                 try:
@@ -719,7 +1087,10 @@ class Session:
             self.state = "off"
             used = gpu_state()[1]
             log_line({"kind": "end", "reason": reason, "end_ms": round((time.perf_counter() - t0) * 1000),
-                      "gpu_used_mib": used, "gpu_freed": freed, "talk_saved": talk_saved, "topics_saved": topics_saved})
+                      "gpu_used_mib": used, "gpu_freed": freed, "talk_saved": talk_saved, "topics_saved": topics_saved,
+                      "next_topic": bool(summary and summary["next_topic"]),
+                      "last_game": bool(game), "level_rating": rating,
+                      "level_suggested": suggested})
             return {"state": "off", "gpu_used_mib": used, "gpu_freed": freed, "summary": summary}
 
     def idle_watch(self) -> None:
@@ -729,6 +1100,48 @@ class Session:
                 self.end("idle")
 
     # --- one turn ------------------------------------------------------------------
+    def ask(self, messages: list, note: str = "") -> str:
+        """Gemma's reply; `note` is one more instruction for this call only."""
+        if note:
+            messages = [{"role": "system", "content": messages[0]["content"] + "\n\n" + note}] + messages[1:]
+        out = http_json(OLLAMA + "/api/chat", {"model": self.config["llm_model"], "messages": messages,
+                                               "stream": False, "think": False, "keep_alive": "30m",
+                                               "options": LLM_OPTIONS}, timeout=60)
+        return out.get("message", {}).get("content", "")
+
+    def more_checks(self, reply: str, heard: str, messages: list, plan: dict) -> tuple:
+        """The checks after check_reply: the guessing game's secret, repeated questions, repeated openers.
+        Each may ask Gemma once more. Returns (reply, names of the checks that acted)."""
+        acted, name = [], self.profile["name"]
+        if plan["secret"] and self.secret_in(reply):
+            reply = check_reply(self.ask(messages, f'Do not say the word "{plan["secret"]}": it is the secret.'),
+                                heard, name)[0]
+            acted.append("secret said: asked again")
+            if self.secret_in(reply):
+                reply = " ".join(s for s in split_parts(reply) if not self.secret_in(s)) or "Can you guess? What is it?"
+                acted.append("secret sentence dropped")
+        if not plan["game"] and not plan["block"] and heard and not UNSURE_REPLY.search(reply):
+            earlier = self.asked + self.asked_before
+            old = next((o for q in questions_in(reply) for w, o in earlier if near(question_words(q), w)), "")
+            if old:
+                reply = check_reply(self.ask(messages, f'You asked this before: "{old}" Do not ask it again. '
+                                                       "Ask about something new."), heard, name)[0]
+                acted.append("repeated question: asked again")
+                again = [q for q in questions_in(reply) if any(near(question_words(q), w) for w, _ in earlier)]
+                kept = " ".join(s for s in split_parts(reply) if s not in again)
+                if again and re.search(r"[A-Za-z]", kept):
+                    reply = kept
+                    acted.append("repeated question dropped")
+        parts = split_parts(reply)
+        if len(parts) > 1 and len(parts[0].split()) <= 3 and not parts[0].endswith("?"):
+            opener = " ".join(words_of(parts[0]))
+            if opener in self.openers:
+                reply = " ".join(parts[1:])
+                acted.append("repeated opener dropped")
+            else:
+                self.openers = (self.openers + [opener])[-OPENERS_KEPT:]
+        return reply, acted
+
     def turn(self, audio: bytes, ctype: str) -> dict:
         if self.state != "on":
             raise TalkerError(409, "Press Start first.")
@@ -739,23 +1152,52 @@ class Session:
             heard = stt.get("text", "").strip()
             said = heard if heard else "(nothing was heard)"
             words = len(heard.split())
+            self.child_turns += 1 if heard else 0
             t1 = time.perf_counter()
             time_up = time.monotonic() - self.started >= 60 * self.config["session_minutes"]
+            raw, acted = "", []
+            plan = {"block": "", "fixed": "", "offer_after": False, "game": "", "answer": "", "secret": "",
+                    "no_question": False}
             if time_up:  # K-D13: a playful goodbye, then the page ends the session
-                if not self.bye_topic:
-                    self.bye_topic = pick_topic(p)
-                p["next_topic"] = self.bye_topic
-                raw, acted, feeling = "", ["time up: goodbye"], "gentle"
-                reply = BYE.format(name=p["name"], topic=p["next_topic"])
+                if self.bye_topic is None:
+                    self.bye_topic = "" if self.hurt_near_end() else self.topics_now()[1]
+                acted, feeling = ["time up: goodbye"], "gentle"
+                reply = (BYE.format(name=p["name"], topic=self.bye_topic) if self.bye_topic
+                         else BYE_PLAIN.format(name=p["name"]))
             else:
-                messages = [{"role": "system", "content": self.system}] + self.history[-HISTORY_MESSAGES:] + \
-                           [{"role": "user", "content": said}]
-                out = http_json(OLLAMA + "/api/chat", {"model": self.config["llm_model"], "messages": messages,
-                                                       "stream": False, "think": False, "keep_alive": "30m",
-                                                       "options": LLM_OPTIONS}, timeout=60)
-                raw = out.get("message", {}).get("content", "")
-                reply, acted = check_reply(raw, heard, p["name"])
-                feeling = pick_feeling(reply)
+                plan = self.plan(heard)
+                if plan["fixed"]:
+                    reply, feeling = plan["fixed"], "happy" if heard else "curious"
+                else:
+                    system = self.system + ("\n\n" + plan["block"] if plan["block"] else "")
+                    messages = [{"role": "system", "content": system}] + self.history[-HISTORY_MESSAGES:] + \
+                               [{"role": "user", "content": said}]
+                    raw = self.ask(messages)
+                    reply, acted = check_reply(raw, heard, p["name"])
+                    reply, more = self.more_checks(reply, heard, messages, plan)
+                    acted += more
+                    feeling = pick_feeling(reply)
+                    if plan["game"] and feeling != "gentle" and len(reply.split()) > GAME_MAX_WORDS:
+                        reply = shorten(reply, GAME_MAX_WORDS)
+                        acted.append("long game reply shortened")
+                    hurt = HURT_REPLY.search(reply) is not None
+                    if hurt:  # a hurt, scared or sad child: no game and no offer now
+                        self.last_hurt, self.game, self.offer, self.free_turns = self.child_turns, None, "", 0
+                        plan["offer_after"] = False
+                    if feeling == "gentle":  # sorry, grown-up, trust: never a game offer or a dropped question after it
+                        plan["offer_after"] = plan["no_question"] = False
+                    if plan["no_question"] and not hurt and not UNSURE_REPLY.search(reply):
+                        kept = drop_questions(reply)  # a "give" turn; a reply to hurt or to unclear words keeps its question
+                        if kept != reply and re.search(r"[A-Za-z]", kept):
+                            reply = kept
+                            acted.append("give turn: question dropped")
+                        if "?" not in reply and not INVITE.search(reply):
+                            reply += " " + INVITES[self.child_turns % len(INVITES)]
+                            acted.append("give turn: invitation added")
+                    if not plan["game"] and not plan["offer_after"]:  # free talk: Toffee's questions, for the repeat check
+                        self.asked += [(question_words(q), q) for q in questions_in(reply)]
+                    if plan["offer_after"]:  # Gemma's questions go; the offer is the one question
+                        reply = (drop_questions(reply) or "That was fun!") + " " + self.next_offer()
             t2 = time.perf_counter()
             self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": reply}]
             self.empty_streak = 0 if heard else self.empty_streak + 1
@@ -792,8 +1234,14 @@ class Session:
                 talk.said(p["name"], heard or "(nothing heard)")
                 talk.said(self.config["character"], text)
             self.personal |= personal_words(heard, p["name"])
-            if for_topics(heard, reply, feeling):  # never hurt, scared or sad turns, never unclear ones
+            free_talk = not time_up and not plan["game"] and not plan["fixed"] and plan["answer"] in ("", "other")
+            if free_talk and for_topics(heard, reply, feeling):  # never games, hurt, scared, sad or unclear turns
                 self.topic_lines += [f"Child: {heard}", f"{self.config['character']}: {reply}"]
+                self.last_part = "talk"
+            elif heard and plan["game"] and self.game_items:
+                self.last_part = {"id": plan["game"], "item": self.game_items[0]}
+            if heard and not time_up and plan["game"] in ("", "teach", "story") and plan["answer"] in ("", "other"):
+                self.rate_lines.append(heard)
             voice = self.speak(text, feeling)
             self.last_turn = time.monotonic()
             numbers = {"stt_ms": stt.get("stt_ms"), "stt_total_ms": round((t1 - t0) * 1000),
@@ -801,7 +1249,9 @@ class Session:
                        "heard_words": words, "reply_words": len(reply.split()), "raw_words": len(raw.split())}
             log_line({"kind": "turn", "id": voice["id"], "feeling": feeling, "checks": acted,
                       "parts": len(voice["parts"]), "support": support, "stars_added": added,
-                      "celebrate": celebrate, "new_stickers": len(new), "bye": time_up, **numbers})
+                      "celebrate": celebrate, "new_stickers": len(new), "bye": time_up,
+                      "game": plan["game"], "answer": plan["answer"], "offer": bool(self.offer), "give": plan["no_question"],
+                      "question": bool(questions_in(reply)), **numbers})
             return {**voice, "heard": heard, "reply": text, "feeling": feeling, "support": support,
                     "stars_added": added, "stars_total": p["stars"], "celebrate": celebrate,
                     "new_stickers": [title for _, title in new], "bye": time_up, **numbers}
@@ -923,9 +1373,19 @@ class Handler(BaseHTTPRequestHandler):
                 with s.lock:  # the new level applies from the next Start, so not during this child's session
                     if s.profile and s.profile["name"].lower() == name.lower():
                         raise TalkerError(409, f"{name} is talking with Toffee now. Press End first.")
+                    suggested = s.profiles.find(name).get("level_suggestion")
                     s.profiles.set_level(name, level)
-                log_line({"kind": "level changed"})
+                log_line({"kind": "level changed", "as_suggested": bool(suggested) and suggested == level})
                 self.send_json(200, {"ok": True, "level": level, "label": LEVELS[level][0]})
+            elif self.path == "/level_keep":
+                name = clean_name(self.json_body().get("name"))
+                s = self.session
+                with s.lock:
+                    if s.profile and s.profile["name"].lower() == name.lower():
+                        raise TalkerError(409, f"{name} is talking with Toffee now. Press End first.")
+                    s.profiles.keep_level(name)
+                log_line({"kind": "level suggestion kept"})
+                self.send_json(200, {"ok": True})
             elif self.path == "/turn":
                 audio = self.body(MAX_UPLOAD)
                 if not audio:
@@ -959,11 +1419,12 @@ def main() -> int:
         for path in (PY_STT, PY_TTS, PAGE):
             if not path.exists():
                 raise FileNotFoundError(path)
+        games = load_games(GAMES_FILE)
         profiles = Profiles(PROFILES)
-    except (OSError, json.JSONDecodeError, KeyError, ProfileError) as e:
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError, ProfileError) as e:
         print(f"web: cannot start: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
-    Handler.session = Session(config, persona, profiles)
+    Handler.session = Session(config, persona, profiles, games)
     try:
         server = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:
