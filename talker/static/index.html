@@ -39,7 +39,30 @@
             border-radius: 14px; padding: 10px; }
   #newkid label { font-size: 0.85rem; color: var(--muted); }
   input, select { font: inherit; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; }
-  #catbox { width: min(70vw, 330px); margin-top: 2px; position: relative; }
+  #catbox { width: min(70vw, 330px); margin-top: 2px; position: relative; transition: width 0.5s; }
+  /* ---- picture talk (K-D23): Toffee's picture on top, the cat smaller under it ---- */
+  /* The picture (800 x 560) leaves about 450 px of the screen's height for the cat, words and talk button. */
+  #picbox { display: none; width: max(240px, min(96vw, 640px, calc((100svh - 450px) * 1.43))); margin: 4px 0;
+            border-radius: 14px; overflow: hidden;
+            box-shadow: 0 3px 14px rgb(0 0 0 / 0.18); background: #ffffff; transition: opacity 0.6s; }
+  #picbox svg { display: block; width: 100%; height: auto; }
+  #picbox.fading { opacity: 0; }
+  body.picture #picbox { display: block; }
+  body.picture #catbox { width: 96px; }
+  #picbox g.wiggle { transform-box: fill-box; transform-origin: center; animation: wiggle 0.3s ease-in-out 8 alternate; }
+  @keyframes wiggle { from { transform: rotate(-5deg) scale(1.06); } to { transform: rotate(5deg) scale(1.06); } }
+  #piclink { font-size: 0.85rem; color: var(--muted); text-align: center; }
+  /* ---- picture review: the child's sentences as heard, then the corrected ones that Toffee reads ---- */
+  #review { display: none; width: min(96vw, 640px); max-height: max(120px, calc(100svh - 490px)); overflow-y: auto;
+            margin: 4px 0; padding: 8px 14px; background: var(--bubble); border: 2px solid var(--line); border-radius: 14px; }
+  body.review #review { display: block; }
+  body.review #catbox { width: 96px; }
+  .rlabel { font-size: 0.8rem; font-weight: 700; color: var(--muted); }
+  #rheard { margin: 2px 0 10px; font-size: 1rem; color: var(--muted); }
+  #rbetter { margin: 2px 0 4px; font-size: 1.3rem; line-height: 1.7; }
+  #rbetter .fix { color: #0b7a38; font-weight: 700; text-decoration: underline 3px; text-underline-offset: 4px; }
+  #rbetter .now { background: #ffe066; color: #3a2a1a; border-radius: 6px; box-shadow: 0 0 0 3px #ffe066; }
+  @media (prefers-color-scheme: dark) { #rbetter .fix { color: #7fe0a0; } }
   #bubble { background: var(--bubble); border: 2px solid var(--line); border-radius: 18px; padding: 12px 16px;
             min-height: 3.2em; width: min(92vw, 520px); font-size: 1.25rem; text-align: center; margin: 4px 0;
             transition: opacity 0.6s; }
@@ -79,6 +102,7 @@
   #cat.thinking #dots circle:nth-child(3) { animation-delay: 0.4s; }
   @keyframes pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
   #cat.talking #mouthOpen { animation: talk 0.28s ease-in-out infinite alternate; }
+  #cat.lipsync #mouthOpen { transition: transform 60ms linear; }  /* moved by lipSync() from the voice's loudness */
   @keyframes talk { from { transform: scaleY(0.15); } to { transform: scaleY(1); } }
   #cat.happy #eyes, #cat.celebrate #eyes { opacity: 0; }
   #cat.happy #happyEyes, #cat.happy #blush, #cat.celebrate #happyEyes, #cat.celebrate #blush { opacity: 1; }
@@ -105,6 +129,7 @@
   <div style="text-align:center;color:var(--muted)">Who is playing?</div>
   <div id="kids"></div>
   <button class="small" id="addkid">+ New child</button>
+  <a id="piclink" href="pictures">Toffee's pictures (for grown-ups)</a>
   <div id="newkid">
     <label>Child's name <input id="kname" maxlength="20" autocomplete="off"></label>
     <label>Age <select id="kage"><option value="">choose</option><option>5</option><option>6</option><option>7</option>
@@ -115,6 +140,13 @@
   </div>
 </div>
 
+<div id="picbox" role="img" aria-label="Toffee's picture"></div>
+<div id="review">
+  <div class="rlabel">Toffee heard:</div>
+  <p id="rheard"></p>
+  <div class="rlabel">Say it like this:</div>
+  <p id="rbetter"></p>
+</div>
 <div id="catbox">
 <svg id="cat" class="sleeping" viewBox="0 0 300 300" role="img" aria-label="Toffee the cat">
  <g id="all">
@@ -425,6 +457,8 @@ function releaseMic() { if (stream) stream.getTracks().forEach((t) => t.stop());
 
 async function end(sleepy = false) {
   $("#talk").disabled = true;
+  hidePicture(true);
+  hideReview();
   say("Toffee is going to sleep…");
   releaseMic();
   let r = null;
@@ -450,16 +484,42 @@ async function end(sleepy = false) {
 }
 
 // ---- playing Toffee's voice, sentence by sentence ---------------------------------
-async function playVoice(voice, feeling, keepWords) {
-  const bubble = $("#bubble");
+// The mouth follows the loudness of each sentence file (GET audio/<id>/<n>/mouth), so it stays shut in pauses
+// and while the next sentence loads. With no track (old server, or it failed), the old mouth animation plays.
+function mouthTrack(voice, i) {
+  return fetch(`audio/${voice.id}/${i}/mouth`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((t) => (t && Array.isArray(t.levels) && t.levels.length && t.frame_ms > 0 ? t : null))
+    .catch(() => null);
+}
+let mouthRaf = 0;
+function lipSync(el, track) {
+  cancelAnimationFrame(mouthRaf);
+  const m = $("#mouthOpen");
+  const step = () => {
+    if (el.paused || el.ended) { m.style.transform = "scaleY(0)"; return; }
+    const lv = track.levels[Math.floor((el.currentTime * 1000) / track.frame_ms)] || 0;
+    m.style.transform = `scaleY(${lv / 9})`;
+    mouthRaf = requestAnimationFrame(step);
+  };
+  step();
+}
+function stopLipSync() { cancelAnimationFrame(mouthRaf); $("#mouthOpen").style.transform = ""; }
+
+async function playVoice(voice, feeling, keepWords, opts = {}) {
+  const bubble = $("#bubble"), rv = opts.review;
+  const inReview = (i) => !!rv && i >= rv.first && i < rv.first + rv.better.length;  // a corrected sentence
   bubble.textContent = "";
   bubble.className = "waiting";
   clearTimeout(fadeTimer);
   cat(`${feeling} thinking`);
   let tSound = 0;
+  const tracks = [];
   for (let i = 0; i < voice.parts.length; i++) {
     const el = players[i % 2];
-    if (i === 0) el.src = `audio/${voice.id}/0`;
+    const last = i > 0 && i === voice.parts.length - 1;
+    if (last && opts.waitLast) { stopLipSync(); cat(feeling); await opts.waitLast; }  // "Now tell me..." after the drawing
+    if (i === 0) { el.src = `audio/${voice.id}/0`; tracks[0] = mouthTrack(voice, 0); }
     const playing = new Promise((resolve) => el.addEventListener("playing", resolve, { once: true }));
     const ended = new Promise((resolve, reject) => {
       el.addEventListener("ended", resolve, { once: true });
@@ -469,29 +529,232 @@ async function playVoice(voice, feeling, keepWords) {
     try { await el.play(); await playing; }
     catch (e) { say(`Voice: ${e.name || e.message}`, true); break; }  // NotAllowedError, NotSupportedError
     if (i === 0) tSound = performance.now();
-    bubble.textContent += (i ? " " : "") + voice.parts[i];   // words appear as Toffee says them
+    if ((last || voice.parts.length === 1) && opts.onLast) opts.onLast();
+    if (inReview(i)) {  // the words light up in the review box; an error here must not stop the voice
+      try { readAlong(i - rv.first, el, tracks[i]); } catch (e) { say(`Review: ${e.message}`, true); }
+    }
+    else bubble.textContent += (bubble.textContent ? " " : "") + voice.parts[i];   // words appear as Toffee says them
     bubble.className = "";
-    cat(`${feeling} talking`);
+    cat(`${feeling} lipsync`);  // mouth shut until the track comes
+    tracks[i].then((t) => {
+      if (!el.paused && !el.ended && el.src.endsWith(`/${voice.id}/${i}`)) {
+        if (t) lipSync(el, t); else cat(`${feeling} talking`);
+      }
+    });
     if (i + 1 < voice.parts.length) {
       const nx = players[(i + 1) % 2];
       nx.src = `audio/${voice.id}/${i + 1}`;
       nx.preload = "auto";
       nx.load();
+      tracks[i + 1] = mouthTrack(voice, i + 1);
     }
     try { await ended; }
     catch (e) { say(`Voice stopped: ${e.message}`, true); break; }  // MEDIA_ERR codes from the element
   }
-  if (bubble.className === "waiting") { bubble.textContent = voice.parts.join(" "); bubble.className = ""; }
+  if (bubble.className === "waiting") { bubble.textContent = voice.parts.filter((_, i) => !inReview(i)).join(" "); bubble.className = ""; }
+  if (rv) unlight();
+  stopLipSync();
   cat(feeling);
   feelingTimer = setTimeout(() => { if (!pressing && !busy) cat(""); }, 2500);
   if (!keepWords) fadeTimer = setTimeout(() => { if (!busy) bubble.className = "faded"; }, FADE_AFTER_MS);
   return tSound;
 }
 
+// ---- picture talk (K-D23): Toffee draws a picture line by line; the child tells what they see ----------
+// The server sends picture {id, draw, wiggle, end} with a turn. The SVG comes from GET picture/<id>; each g.step
+// is drawn in order (outlines with a moving pencil, then the colours), .bg parts fade in first.
+const DRAW_MS = 12000;  // the whole drawing takes about this long
+const PENCIL = '<polygon points="0,0 5,-13 13,-9" fill="#f5d0a9" stroke="#3b2b25" stroke-width="1"/>' +
+  '<polygon points="0,0 2,-5 5,-3.5" fill="#3b2b25"/>' +
+  '<polygon points="5,-13 13,-9 43,-55 35,-59" fill="#ffcc00" stroke="#3b2b25" stroke-width="1"/>' +
+  '<polygon points="35,-59 43,-55 47,-62 39,-66" fill="#ff7aa2" stroke="#3b2b25" stroke-width="1"/>';
+const pic = { id: "", run: 0, finish: () => {} };
+let hideTimer = 0;
+
+function finishDrawing() { pic.finish(); }
+
+function hidePicture(now = false) {
+  if (!pic.id) return;
+  pic.finish();
+  pic.id = "";
+  const box = $("#picbox");
+  const gone = () => { document.body.classList.remove("picture"); box.replaceChildren(); box.classList.remove("fading"); };
+  clearTimeout(hideTimer);
+  if (now) { gone(); return; }
+  box.classList.add("fading");
+  hideTimer = setTimeout(gone, 650);
+}
+
+async function showPicture(p) {  // returns {done}: a promise that resolves when the drawing is complete
+  if (pic.id === p.id && $("#picbox svg")) return { done: Promise.resolve() };
+  let svg;
+  try {
+    const r = await fetch(`picture/${encodeURIComponent(p.id)}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    svg = new DOMParser().parseFromString(await r.text(), "image/svg+xml").documentElement;
+    if (!svg || svg.nodeName !== "svg") throw new Error("not a picture");
+  } catch (e) { say(`Picture: ${e.message}`, true); return { done: Promise.resolve() }; }
+  clearTimeout(hideTimer);
+  pic.finish();
+  const box = $("#picbox");
+  box.classList.remove("fading");
+  box.replaceChildren(document.importNode(svg, true));
+  document.body.classList.add("picture");
+  pic.id = p.id;
+  if (!p.draw) return { done: Promise.resolve() };
+  try { return { done: drawPicture(box.querySelector("svg")) }; }
+  catch (e) { say(`Picture: ${e.message}`, true); pic.finish(); return { done: Promise.resolve() }; }
+}
+
+function drawPicture(svg) {
+  const NS = "http://www.w3.org/2000/svg";
+  const pencil = document.createElementNS(NS, "g");
+  pencil.innerHTML = PENCIL;
+  pencil.style.opacity = 0;
+  pencil.setAttribute("pointer-events", "none");
+  svg.appendChild(pencil);
+  const bgs = [...svg.querySelectorAll(".bg")];
+  const steps = [...svg.querySelectorAll("g.step")].map((g) => [...g.querySelectorAll("path,circle,ellipse,rect,line,polyline,polygon")]);
+  const all = steps.flat();
+  for (const el of all) {
+    const fill = el.getAttribute("fill") || getComputedStyle(el).fill;
+    el.dataset.filled = fill && fill !== "none" ? "1" : "0";
+    if (!el.hasAttribute("stroke") && !el.closest("[stroke]")) { el.setAttribute("stroke", "#3b2b25"); el.setAttribute("stroke-width", "2.2"); }
+    el.setAttribute("stroke-linecap", "round");
+    el.setAttribute("stroke-linejoin", "round");
+    el.dataset.len = el.getTotalLength();
+  }
+  const lineMs = (el) => Math.max(60, Math.min(450, el.dataset.len * 1.5));
+  const total = 500 + steps.reduce((sum, shapes) => sum + 260 + shapes.reduce((s, el) => s + lineMs(el), 0), 0);
+  const speed = Math.max(1, total / DRAW_MS);
+  const show = (el, t) => { const len = +el.dataset.len; el.style.strokeDasharray = len; el.style.strokeDashoffset = len * (1 - t); };
+  const complete = () => {
+    for (const el of all) { el.style.strokeDasharray = ""; el.style.strokeDashoffset = ""; el.style.fillOpacity = ""; }
+    bgs.forEach((b) => (b.style.opacity = ""));
+    pencil.remove();
+  };
+  const my = ++pic.run;
+  for (const el of all) { show(el, 0); el.style.fillOpacity = el.dataset.filled === "1" ? 0 : 1; }
+  bgs.forEach((b) => (b.style.opacity = 0));
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { complete(); return Promise.resolve(); }
+  let stop;
+  const stopped = new Promise((resolve) => (stop = resolve));
+  pic.finish = () => { if (pic.run === my) { pic.run++; complete(); stop(); } };
+  const frames = (ms, fn) => new Promise((done) => {
+    const t0 = performance.now();
+    const tick = (now) => {
+      if (pic.run !== my) return done(false);
+      const t = Math.min(1, (now - t0) / ms);
+      fn(t);
+      if (t < 1) requestAnimationFrame(tick); else done(true);
+    };
+    requestAnimationFrame(tick);
+  });
+  const pencilAt = (el, at) => {
+    const pt = el.getPointAtLength(at);
+    const q = new DOMPoint(pt.x, pt.y).matrixTransform(el.getScreenCTM()).matrixTransform(svg.getScreenCTM().inverse());
+    pencil.setAttribute("transform", `translate(${q.x.toFixed(1)} ${q.y.toFixed(1)})`);
+  };
+  const run = (async () => {
+    if (!(await frames(500 / speed, (t) => bgs.forEach((b) => (b.style.opacity = t))))) return;
+    pencil.style.opacity = 1;
+    for (const shapes of steps) {
+      for (const el of shapes) {
+        const len = +el.dataset.len;
+        if (!(await frames(lineMs(el) / speed, (t) => { show(el, t); pencilAt(el, len * t); }))) return;
+      }
+      const fills = shapes.filter((el) => el.dataset.filled === "1");
+      if (!(await frames(260 / speed, (t) => fills.forEach((el) => (el.style.fillOpacity = t))))) return;
+    }
+    pic.finish();
+  })().catch((e) => { say(`Picture: ${e.message}`, true); pic.finish(); });  // the whole picture shows
+  return Promise.race([run, stopped]);
+}
+
+function wiggle(step) {
+  const g = document.querySelectorAll("#picbox g.step")[step];
+  if (!g) return;
+  g.classList.remove("wiggle");
+  void g.getBoundingClientRect();  // restart the animation
+  g.classList.add("wiggle");
+  setTimeout(() => g.classList.remove("wiggle"), 2600);
+}
+
+// ---- picture review: the child's sentences as heard, and the corrected ones, which Toffee reads -----------
+// The voice gives no time for each word. The page spreads a sentence's words over the part of its sound file that
+// has sound (from the loudness track), each word by its vowel groups (about its syllables), so the light can be a
+// little early or late inside a sentence; each sentence starts on time, because it is its own file.
+function showReview(rv) {
+  hidePicture(true);
+  $("#rheard").textContent = rv.heard.join(" ");
+  const box = $("#rbetter");
+  box.replaceChildren();
+  rv.better.forEach((b, k) => {
+    const fix = new Set(b.new);
+    b.text.split(/\s+/).forEach((w, j) => {
+      const span = document.createElement("span");
+      span.textContent = w;
+      span.dataset.s = k;
+      if (fix.has(j)) span.className = "fix";  // a word that Gemma changed or added
+      box.append(span, " ");
+    });
+  });
+  $("#review").scrollTop = 0;
+  document.body.classList.add("review");
+}
+
+function hideReview() { unlight(); document.body.classList.remove("review"); }
+
+function unlight() {  // also when the next sentence starts before the last one's frame could clear its word
+  cancelAnimationFrame(readRaf);
+  document.querySelectorAll("#rbetter .now").forEach((s) => s.classList.remove("now"));
+}
+
+function syllables(word) {
+  const w = word.toLowerCase().replace(/[^a-z]/g, "");
+  return Math.max(1, (w.match(/[aeiouy]+/g) || []).length - (/[^aeiouyl]e$/.test(w) ? 1 : 0));  // "kite": 1
+}
+
+let readRaf = 0;
+function readAlong(k, el, trackPromise) {
+  unlight();
+  const spans = [...document.querySelectorAll(`#rbetter span[data-s="${k}"]`)];
+  if (!spans.length) return;
+  const ends = [];
+  let sum = 0, from = 0, to = 0, lit = -1;
+  for (const s of spans) { sum += syllables(s.textContent) + (/[,.!?;:]$/.test(s.textContent) ? 0.7 : 0) + 0.3; ends.push(sum); }
+  trackPromise.then((t) => {  // the sound starts and stops inside the file: skip the quiet at both ends
+    if (!t) return;
+    const first = t.levels.findIndex((v) => v > 0);
+    let last = t.levels.length - 1;
+    while (last > first && !t.levels[last]) last--;
+    if (first >= 0) { from = (first * t.frame_ms) / 1000; to = ((last + 1) * t.frame_ms) / 1000; }
+  });
+  const box = $("#review");
+  const step = () => {
+    if (el.paused || el.ended) { spans.forEach((s) => s.classList.remove("now")); return; }
+    const end = to || (isFinite(el.duration) ? el.duration : 0);
+    const at = end > from ? ((el.currentTime - from) / (end - from)) * sum : 0;
+    let i = ends.findIndex((e) => at < e);  // before the sound starts: word 0
+    if (i === -1) i = spans.length - 1;
+    if (i !== lit) {
+      if (lit >= 0) spans[lit].classList.remove("now");
+      spans[i].classList.add("now");
+      lit = i;
+      const b = box.getBoundingClientRect(), r = spans[i].getBoundingClientRect();  // keep the word in view:
+      if (r.bottom > b.bottom - 6 || r.top < b.top + 6) box.scrollTop += r.top - b.top - b.height / 3;  // a third down
+    }
+    readRaf = requestAnimationFrame(step);
+  };
+  step();
+}
+
 // ---- one turn -----------------------------------------------------------------------
 function down(ev) {
   ev.preventDefault();
   if (!stream || pressing || busy) return;
+  finishDrawing();
+  hideReview();
   pressing = true;
   if (ev.pointerId !== undefined && $("#talk").setPointerCapture) $("#talk").setPointerCapture(ev.pointerId);
   clearTimeout(fadeTimer);
@@ -537,7 +800,19 @@ async function up(ev) {
   say("");
   $("#heard").textContent = r.heard ? `I heard: “${r.heard}”` : "I heard: (nothing)";
   setStars(r.stars_total, r.stars_added);
-  const tSound = await playVoice(r, r.feeling || "happy", r.support);
+  const p = r.picture;
+  let rv = r.review;
+  if (!p) hidePicture();
+  const drawn = p && !rv ? await showPicture(p) : null;
+  if (rv) {  // the picture ended: the review box takes its place
+    try { showReview(rv); } catch (e) { say(`Review: ${e.message}`, true); hideReview(); rv = null; }
+  }
+  const tSound = await playVoice(r, r.feeling || "happy", r.support, {
+    waitLast: drawn && drawn.done,
+    onLast: p && Number.isInteger(p.wiggle) ? () => wiggle(p.wiggle) : null,
+    review: rv,
+  });
+  if (p && p.end) hidePicture();
   if (r.celebrate) { cat("celebrate"); confetti(); setTimeout(() => cat(""), 1700); }
   if (r.new_stickers && r.new_stickers.length) toast(`New sticker: ${r.new_stickers.join(", ")}!`);
   if (tSound) postLog({ total_ms: tSound - tRelease, request_ms: tReply - tRelease, audio_wait_ms: tSound - tReply,
@@ -566,6 +841,8 @@ document.addEventListener("visibilitychange", () => {
     pressing = false;
     if (rec && rec.state === "recording") rec.stop();
     releaseMic();
+    hidePicture(true);
+    hideReview();
     $("#talk").style.display = "none";
     $("#setup").style.display = "flex";
     enableSetup();

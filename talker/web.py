@@ -24,6 +24,9 @@ and keeps its secrets (the animal to guess); Gemma plays it.
 Level (K-D20): at End, Gemma rates the child's English from the child's own lines. When the last 3
 ratings agree on another level, the parent menu suggests one step toward it; the parent decides.
   GET  /audio/<id>/<n>  sentence n of the reply as a complete Ogg Opus file
+  GET  /audio/<id>/<n>/mouth  its loudness every 40 ms (0-9), so the cat's mouth moves only with the voice
+  GET  /picture/<id>  a picture for picture talk (an SVG file from pictures/, K-D23)
+  GET  /pictures     the parent's page to approve pictures; GET /pictures.json, POST /pictures/approve
   POST /end          stop both services, unload Gemma, wait until the GPU is free (K-D5)
   POST /log          timing numbers from the page
 
@@ -43,7 +46,10 @@ service journal get numbers and the names of the checks that acted, never words.
 
 Run:  python3 web.py
 """
+import array
+import difflib
 import json
+import math
 import os
 import random
 import re
@@ -69,6 +75,7 @@ PY_STT = PROJECT / ".venv" / "bin" / "python"
 PY_TTS = PROJECT / "k_t3" / ".venv-parler" / "bin" / "python"
 RUN, LOG, PAGE = HERE / "run", HERE / "log.jsonl", HERE / "static" / "index.html"
 # Files for the home-screen app (install or "Add to Home screen"); only these are served.
+PICTURES_PAGE = HERE / "static" / "pictures.html"
 STATIC = {"/manifest.webmanifest": "application/manifest+json", "/icon.svg": "image/svg+xml",
           "/icon-192.png": "image/png", "/icon-512.png": "image/png"}
 MAX_UPLOAD = 5 * 1024 * 1024
@@ -102,7 +109,12 @@ LEVELS = {"beginner": ("Level 1: Beginner (single words, short phrases)",
 # No longer a choice (2026-11-11). A profile made before keeps it until a parent picks a new level.
 OLD_LEVELS = {"starting": ("Just starting (old level: please choose a new one)",
                            "just starting (knows a few English words)")}
-NEW_DAY_STARS, STARS_PER_CELEBRATION = 3, 10
+NEW_DAY_STARS, STARS_PER_CELEBRATION = 1, 10
+# Stars (K-D22): one star for a turn of at least STAR_WORDS[level] words. The level is the lower median of
+# Gemma's last STAR_RATINGS level ratings (K-D20), so stars get harder as the child's English grows. With no
+# rating yet, it is the level the parent set (the old level "starting" counts as 1). Toffee never says stars
+# or stickers; the page shows them.
+STAR_WORDS, STAR_RATINGS = {1: 3, 2: 4, 3: 6, 4: 8}, 3
 # Topic ideas for persona.txt's {topic_ideas} (user approved, 2026-11-11): 3 per session, none of the
 # child's last 15. Toffee's own topics only, never the child's words.
 TOPIC_IDEAS = [
@@ -173,6 +185,42 @@ ANOTHER = re.compile(r"\b(another|other|different|something else|next one|new ga
 STOP_GAME = re.compile(r"\b(stop|enough|something else|another game|other game|no more|bored|finish|the end)\b", re.I)
 FIELD = re.compile(r"\{([a-z_]+)\}")
 TALK_LINE = re.compile(r"^\d\d:\d\d:\d\d (.+?): (.*)$")  # one line of a saved talk file (TalkFile.said)
+
+# Picture talk (user, 2026-12-14, K-D23). Toffee draws a picture (an SVG file drawn by Claude) and the child tells
+# what they see, with no interruption. Code answers each turn with a short praise and "keep going" until the child
+# named 3 in 4 of the picture's things (user's choice). A turn with no new thing gets a hint; 2 in a row, or "I am
+# done", end the picture. A turn with no new thing or with a worry word goes to Gemma, so a hurt, scared or sad
+# child still gets the persona's reply. A parent approves each picture first (/pictures); a child does not see the
+# same picture again for PICTURE_GAP_DAYS (user). One picture per session.
+PICTURES_DIR = HERE / "pictures"
+PICTURES_FILE = PICTURES_DIR / "pictures.json"
+# The parent's approvals. Tests set TALKER_APPROVED to a separate file.
+APPROVED = Path(os.environ.get("TALKER_APPROVED", str(PICTURES_DIR / "approved.json")))
+PICTURE_GAP_DAYS = 20
+PICTURE_DONE_SHARE = 0.75  # 3 in 4 of the things with a step
+PICTURE_STUCK_END = 2      # turns in a row with no new thing
+PICTURE_WISH = re.compile(r"\b(draw|drawing|picture|pictures)\b", re.I)
+PICTURE_DONE = re.compile(r"\b(i'?m done|i am done|all done|finished|finish|that'?s all|that is all|that'?s it|"
+                          r"nothing else|no more|enough|bored|something else|another game|other game)\b", re.I)
+# Words that send a picture turn to Gemma, which follows persona.txt for a hurt, scared or sad child.
+WORRY = re.compile(r"\b(hurt|hurts|hurting|scared|afraid|frightened|sad|cry|crying|cried|hit|hits|hitting|beat|"
+                   r"beats|pain|bleeding|blood|sick|bully|bullies|alone|lost|angry|shout|shouts|shouting)\b", re.I)
+SVG_UNSAFE = re.compile(r"<script|<foreignObject|\bon[a-z]+\s*=|href\s*=|url\s*\(|<!ENTITY|<image", re.I)
+# Picture review (user, 2026-12-14). When the picture ends, the page shows the child's sentences as speech-to-text
+# heard them, and the same sentences in correct English (Gemma). Toffee reads only the corrected block, and the page
+# lights each word as Toffee says it (user: Toffee never says wrong English). The changed words have a colour
+# (user). Code checks Gemma's sentences: one that adds new ideas, or breaks the K-D8 or bad-word rule, is left out.
+REVIEW_NEW_WORDS = 1  # new words that Gemma may add to one sentence, besides small words ("pound" -> "pond")
+REVIEW_ASK = ("A child who is learning English told a pretend cat about a picture of {title}. Here are the child's "
+              "sentences, as speech-to-text heard them. Write each sentence again in correct, simple English. Fix only "
+              "grammar and wrong words. Keep the child's own words, ideas and order, and add no new ideas. You may make "
+              "a sentence of a few words into a short full sentence. If a sentence is correct, write it the same. Give "
+              "exactly one sentence for each numbered sentence. Answer only with JSON, like this: ")
+REVIEW_FORMAT = '{"sentences": ["I see two ducks.", "The boy is flying a kite."]}'
+REVIEW_FILLER = re.compile(r"\b(yes|yeah|ok|okay|no|hmm|umm|um|uh)\b", re.I)
+# Words that a child uses about a picture and that are not personal details (K-D8 check in the review).
+REVIEW_NOT_PERSONAL = set("""red blue green yellow orange pink purple brown black white grey gray golden little tall long
+short one two three four five six seven eight nine ten many lot lots top front back middle side corner""".split())
 
 # Level from the child's English, not the age (user, 2026-11-27, K-D20). At End, Gemma rates the child's own lines
 # from free talk, Teach and Story (the other games ask for one-word answers). The profile keeps the last RATINGS_KEPT
@@ -281,6 +329,10 @@ def words_of(text: str) -> list:
     return [norm(w) for w in re.findall(r"[a-z0-9']+", text.lower())]
 
 
+# Small words that Gemma may add when it corrects a sentence in the picture review (they are not new ideas).
+REVIEW_OK = {norm(w) for w in REPEAT_SKIP | set("see sees saw seeing look looks looking doing not".split())}
+
+
 def personal_words(heard: str, child_name: str) -> set:
     """Words from the child's turn that may name their school, city, town or street (K-D8)."""
     toks = words_of(heard)
@@ -334,6 +386,36 @@ def pick_feeling(text: str) -> str:
     return "happy"
 
 
+# Mouth track (2026-12-14): the page opens the cat's mouth only while the voice makes sound. Test on made-up lines:
+# the mouth moved with no voice 30 % of the time (silence inside each file, and waits for the next sentence).
+MOUTH_FRAME_MS, MOUTH_RATE = 40, 8000
+# Short sentences ("Oh wow!", "Your turn!") come again and again. Their sound is kept for the life of this process,
+# so they play at once and the next sentence starts sooner. Memory only; never written to disk.
+VOICE_KEEP_WORDS, VOICE_KEEP_MAX = 3, 200
+VOICE_KEPT = {}  # (text, feeling) -> (Ogg bytes, mouth levels)
+VOICE_KEPT_LOCK = threading.Lock()
+
+
+def mouth_track(ogg: bytes) -> list:
+    """Loudness of a sentence file per MOUTH_FRAME_MS: 0 (quiet) to 9 (loud for this file); [] if ffmpeg fails."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1",
+                            "-ar", str(MOUTH_RATE), "pipe:1"], input=ogg, capture_output=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as e:  # no ffmpeg, a bad file, a hang
+        print(f"web: mouth track: {type(e).__name__}", file=sys.stderr, flush=True)
+        return []
+    pcm = array.array("h")
+    pcm.frombytes(r.stdout[: len(r.stdout) // 2 * 2])
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    n = MOUTH_RATE * MOUTH_FRAME_MS // 1000
+    rms = [math.sqrt(sum(v * v for v in pcm[i:i + n]) / n) for i in range(0, len(pcm) - n + 1, n)]
+    peak = max(rms, default=0.0)
+    if peak <= 0:
+        return [0] * len(rms)
+    return [0 if v < 0.08 * peak else min(9, round(9 * v / (0.7 * peak))) for v in rms]
+
+
 class SentenceAudio:
     """The reply as small, complete Ogg Opus files, one per sentence, made in order.
 
@@ -346,10 +428,18 @@ class SentenceAudio:
         self.parts = parts
         self.data = [None] * len(parts)
         self.errors = [None] * len(parts)
+        self.mouth = [None] * len(parts)  # loudness tracks (mouth_track)
         self.cond = threading.Condition()
 
     def fill(self, feeling: str) -> None:
         for n, text in enumerate(self.parts):
+            with VOICE_KEPT_LOCK:
+                kept = VOICE_KEPT.get((text, feeling))
+            if kept:
+                with self.cond:
+                    self.data[n], self.mouth[n] = kept
+                    self.cond.notify_all()
+                continue
             data, error = None, None
             req = urllib.request.Request(TTS + "/speak", data=json.dumps({"text": text, "feeling": feeling}).encode(),
                                          headers={"Content-Type": "application/json"})
@@ -365,6 +455,23 @@ class SentenceAudio:
             with self.cond:
                 self.data[n], self.errors[n] = data, error
                 self.cond.notify_all()
+            mouth = mouth_track(data) if data else []  # after the sound is out: the voice never waits for it
+            with self.cond:
+                self.mouth[n] = mouth
+                self.cond.notify_all()
+            if mouth and len(text.split()) <= VOICE_KEEP_WORDS:
+                with VOICE_KEPT_LOCK:
+                    if len(VOICE_KEPT) < VOICE_KEEP_MAX:
+                        VOICE_KEPT[(text, feeling)] = (data, mouth)
+
+    def get_mouth(self, n: int, timeout: float = 60) -> list:
+        """The loudness track of sentence n; [] if the sentence or its track failed."""
+        if not 0 <= n < len(self.parts):
+            raise TalkerError(404, f"no sentence {n}")
+        with self.cond:
+            if not self.cond.wait_for(lambda: self.mouth[n] is not None or self.errors[n] is not None, timeout):
+                raise TalkerError(504, "the voice took too long")
+            return self.mouth[n] or []
 
     def get(self, n: int, timeout: float = 60) -> bytes:
         if not 0 <= n < len(self.parts):
@@ -645,6 +752,15 @@ def rate_level(lines: list, config: dict):
     return level if isinstance(level, int) and not isinstance(level, bool) and 1 <= level <= len(LEVELS) else None
 
 
+def star_level(p: dict) -> tuple:
+    """The level for the star rule (K-D22), 1 to 4, and where it came from: "ratings" or "set level"."""
+    ratings = [r for r in p.get("level_ratings", [])[-STAR_RATINGS:]
+               if isinstance(r, int) and not isinstance(r, bool) and r in STAR_WORDS]
+    if ratings:
+        return sorted(ratings)[(len(ratings) - 1) // 2], "ratings"
+    return (list(LEVELS).index(p["level"]) + 1 if p["level"] in LEVELS else 1), "set level"
+
+
 def fill(text: str, fields: dict) -> str:
     """Put the fields into a text from persona.txt or activities.json; an unknown field stays as it is."""
     return FIELD.sub(lambda m: str(fields.get(m.group(1), m.group(0))), text)
@@ -668,6 +784,106 @@ def load_games(path: Path) -> dict:
     if unknown:
         raise KeyError(f"activities.json has fields that nothing fills: {sorted(unknown)}")
     return data
+
+
+def load_pictures(path: Path) -> dict:
+    """pictures.json, checked: texts, safe SVG files, and things that point at a real step of their picture."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    texts = data["texts"]
+    for k in ("offer", "last_time", "draw", "ask", "not_heard", "no_picture", "gemma", "praise_one", "praise_two",
+              "praise_many", "more", "end_full", "end_early", "review_intro", "review_same"):
+        if not texts.get(k):
+            raise KeyError(f"pictures.json: texts has no {k}")
+    lines = [t for v in texts.values() for t in ([v] if isinstance(v, str) else v)]
+    unknown = {f for t in lines for f in FIELD.findall(t)} - GAME_FIELDS - {"a", "b"}
+    if unknown:
+        raise KeyError(f"pictures.json has fields that nothing fills: {sorted(unknown)}")
+    pictures = {}
+    for pic in data["pictures"]:
+        pid = pic["id"]
+        if not re.fullmatch(r"[a-z0-9_]{1,40}", pid) or pid in pictures:
+            raise KeyError(f"pictures.json: bad or repeated id {pid!r}")
+        if not isinstance(pic.get("title"), str) or not pic["title"].strip():
+            raise KeyError(f"pictures.json: {pid} has no title")
+        file = PICTURES_DIR / pic["file"]
+        if file.parent != PICTURES_DIR or file.suffix != ".svg":
+            raise KeyError(f"pictures.json: {pid}: the file must be an .svg in {PICTURES_DIR.name}/")
+        svg = file.read_text(encoding="utf-8")
+        if SVG_UNSAFE.search(svg):
+            raise KeyError(f"pictures.json: {pid}: the SVG has a script, link, event or outside image")
+        steps = len(re.findall(r'<g class="step"', svg))
+        counted = 0
+        for t in pic["things"]:
+            if not t.get("words") or not all(isinstance(w, str) and w.strip() for w in t["words"]):
+                raise KeyError(f"pictures.json: {pid}: a thing has no words")
+            if "step" in t:
+                counted += 1
+                if not (isinstance(t["step"], int) and 0 <= t["step"] < steps and t.get("where")):
+                    raise KeyError(f"pictures.json: {pid}: a thing's step is not 0..{steps - 1}, or it has no where")
+            t["match"] = re.compile(r"\b(" + "|".join(re.escape(w) for w in sorted(t["words"], key=len, reverse=True))
+                                    + r")\b", re.I)
+        if counted < 4:
+            raise KeyError(f"pictures.json: {pid}: fewer than 4 things with a step")
+        pic["counted"], pic["need"], pic["bytes"] = counted, math.ceil(PICTURE_DONE_SHARE * counted), svg.encode()
+        pictures[pid] = pic
+    return {"texts": texts, "pictures": pictures}
+
+
+def load_approved(path: Path) -> dict:
+    """The parent's approved pictures {id: date}; none if the file is missing. A broken file (a power cut can
+    leave it empty) does not stop Toffee: no picture is approved, the journal says why, and the parent page
+    shows every picture as not approved."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"web: {path.name} cannot be read ({type(e).__name__}); no picture is approved", file=sys.stderr, flush=True)
+        return {}
+    if not isinstance(data, dict):
+        print(f"web: {path.name} is not a JSON object; no picture is approved", file=sys.stderr, flush=True)
+        return {}
+    return data
+
+
+def save_approved(path: Path, approved: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(approved, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def things_named(pic: dict, heard: str) -> list:
+    """(index, the word heard) for each thing of the picture that `heard` names, in the order the child said them."""
+    found = []
+    for i, t in enumerate(pic["things"]):
+        m = t["match"].search(heard)
+        if m:
+            found.append((m.start(), i, m.group(1).lower()))
+    return [(i, w) for _, i, w in sorted(found)]
+
+
+def review_keeps_ideas(heard: str, better: str) -> bool:
+    """Gemma's corrected sentence keeps the child's ideas: about the same length, and at most REVIEW_NEW_WORDS new
+    words that are not small words (REVIEW_OK) or another form of a word the child said ("fly" -> "flying")."""
+    hw, bw = words_of(say_numbers(heard)), words_of(better)
+    if not bw or len(bw) > len(hw) + 4 or len(bw) < len(hw) // 2:
+        return False
+
+    def same_root(w):
+        return any(min(4, len(h), len(w)) >= 3 and w[:min(4, len(h), len(w))] == h[:min(4, len(h), len(w))]
+                   for h in hw)
+    return sum(1 for w in bw if w not in hw and w not in REVIEW_OK and not same_root(w)) <= REVIEW_NEW_WORDS
+
+
+def changed_words(heard: str, better: str) -> tuple:
+    """(indexes of the words of `better`, split at spaces, that are new or changed; True if anything changed,
+    removed words too). Capitals, commas and full stops do not count; "3" and "three" are the same."""
+    key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
+    a, b = [key(w) for w in say_numbers(heard).split()], [key(w) for w in better.split()]
+    a, keep = [w for w in a if w], [j for j, w in enumerate(b) if w]
+    ops = difflib.SequenceMatcher(None, a, [b[j] for j in keep], autojunk=False).get_opcodes()
+    new = [keep[j] for op, _, _, j1, j2 in ops if op in ("replace", "insert") for j in range(j1, j2)]
+    return new, any(op != "equal" for op, *_ in ops)
 
 
 def answer_kind(heard: str) -> str:
@@ -753,8 +969,10 @@ def unknown_fields(persona: str, config: dict) -> set:
 
 
 class Session:
-    def __init__(self, config: dict, persona: str, profiles: Profiles, games: dict):
+    def __init__(self, config: dict, persona: str, profiles: Profiles, games: dict, pictures: dict = None,
+                 approved: dict = None):
         self.config, self.persona, self.profiles, self.games = config, persona, profiles, games
+        self.pictures, self.approved = pictures, approved if approved is not None else {}  # K-D23; None: no pictures
         self.lock, self.turn_lock = threading.Lock(), threading.Lock()
         self.state, self.procs, self.history = "off", {}, []
         self.profile, self.system, self.last_turn, self.started = None, "", 0.0, 0.0
@@ -774,11 +992,14 @@ class Session:
         self.child_turns, self.last_hurt = 0, -1000
         self.last_part = None  # what came last: "talk", or the game played, {"id", "item"} (next time's greeting)
         self.game_items = []   # the items of the game that runs now or ran last
+        self.held_celebrate, self.held_stickers = False, []  # page fanfare held back after a gentle reply
+        self.picture_used = False  # one picture per session (K-D23)
+        self.picture_lines = {}    # the last line said from each list in pictures.json texts, so it does not repeat
 
-    def speak(self, text: str, feeling: str) -> dict:
-        """Start the voice on `text`; return {"id", "parts"} for GET /audio/<id>/<n>.
+    def speak(self, text: str, feeling: str, parts: list = None) -> dict:
+        """Start the voice on `text`, or on `parts` if given; return {"id", "parts"} for GET /audio/<id>/<n>.
         Numbers become words here, so the screen shows what the voice says."""
-        parts = split_parts(say_numbers(text))
+        parts = parts or split_parts(say_numbers(text))
         turn_id = uuid.uuid4().hex[:12]
         audio = SentenceAudio(parts)
         self.audio = {k: v for k, v in list(self.audio.items())[-2:]}
@@ -804,10 +1025,17 @@ class Session:
         if not self.deck:
             self.deck = self.shuffled(avoid=self.offer_last)
         self.offer = self.offer_last = self.deck.pop(0)
-        return fill(self.games["games"][self.offer]["offer"], self.fields)
+        return fill(self.activity_text(self.offer, "offer"), self.fields)
+
+    def activity_text(self, gid: str, key: str) -> str:
+        """A game's text from activities.json, or picture talk's from pictures.json."""
+        return self.pictures["texts"][key] if gid == "picture" else self.games["games"][gid][key]
 
     def start_game(self, gid: str) -> None:
         """Pick the game's items: none of the child's recent ones for this game."""
+        if gid == "picture":
+            self.start_picture()
+            return
         g, p = self.games["games"][gid], self.profile
         n = g.get("per_game", 1)
         keep = min(ITEMS_REMEMBERED, len(g["items"]) - n)
@@ -830,14 +1058,166 @@ class Session:
         names = [secret] + self.games["games"]["guess"].get("aliases", {}).get(secret, [])
         return any(set(words_of(n)) <= said for n in names)
 
+    # --- picture talk (K-D23) ----------------------------------------------------------
+    def pictures_open(self) -> list:
+        """The approved pictures this child may see now: never seen, or seen PICTURE_GAP_DAYS or more days ago.
+        Never-seen ones first (shuffled), then the one seen longest ago. None after this session's picture."""
+        if not self.pictures or self.picture_used or not self.profile:
+            return []
+        seen = self.profile.get("pictures_seen", {})
+        if not isinstance(seen, dict):  # a broken field: keep the 20-day rule, show no picture
+            print("web: the profile's pictures_seen field is broken; no picture", file=sys.stderr, flush=True)
+            return []
+        today, never, old = date.today(), [], []
+        for pid in self.pictures["pictures"]:
+            if pid not in self.approved:
+                continue
+            if pid not in seen:
+                never.append(pid)
+                continue
+            try:
+                age = (today - date.fromisoformat(seen[pid])).days
+            except (TypeError, ValueError) as e:  # a broken date: keep the 20-day rule
+                print(f"web: pictures_seen has a broken date ({type(e).__name__}); that picture is not shown",
+                      file=sys.stderr, flush=True)
+                continue
+            if age >= PICTURE_GAP_DAYS:
+                old.append((age, pid))
+        random.shuffle(never)
+        return never + [pid for _, pid in sorted(old, reverse=True)]
+
+    def start_picture(self) -> None:
+        """Pick the picture and mark it seen today. The caller checked that one is open; if the parent took the
+        approval back in between, there is no picture and the turn is free talk."""
+        open_now = self.pictures_open()
+        if not open_now:
+            self.game, self.offer = None, ""
+            return
+        pid = open_now[0]
+        pic = self.pictures["pictures"][pid]
+        self.profile.setdefault("pictures_seen", {})[pid] = date.today().isoformat()
+        self.picture_used = True
+        self.game = {"id": "picture", "turns": 0, "items": [pic["title"]], "picture": pid, "named": set(), "stuck": 0,
+                     "said": []}  # the child's lines, for the review at the end
+        self.game_items = [pic["title"]]
+        self.offer, self.free_turns = "", 0
+
+    def picture_line(self, key: str, fields: dict) -> str:
+        """A line from a list in pictures.json texts, not the same as the last one from that list."""
+        options = self.pictures["texts"][key]
+        fresh = [o for o in options if o != self.picture_lines.get(key)] or options
+        self.picture_lines[key] = line = random.choice(fresh)
+        return fill(line, fields)
+
+    def praise(self, hits: list, fields: dict) -> str:
+        """Say back what the child named: "Yes, the ducks!". A word inside another one ("elephants" in
+        "two elephants") is said once. A list word may start with "a" or "the" ("a well", so that a filler
+        "Well, ..." does not count); that word is left out here."""
+        said = list(dict.fromkeys(re.sub(r"^(?:a|an|the) ", "", w) for _, w in hits))  # "a well" -> "the well"
+        said = [w for w in said if not any(w != o and re.search(rf"\b{re.escape(w)}\b", o) for o in said)]
+        if len(said) == 1:
+            return self.picture_line("praise_one", {**fields, "a": f"the {said[0]}"})
+        if len(said) == 2:
+            return self.picture_line("praise_two", {**fields, "a": f"the {said[0]}", "b": f"the {said[1]}"})
+        return self.picture_line("praise_many", fields)
+
+    def picture_turn(self, heard: str, plan: dict) -> dict:
+        """One turn of picture talk. The first turn draws; then code praises what is new and says "keep going",
+        points at a part when nothing is new, and ends at 3 in 4 things, "I am done" or 2 stuck turns."""
+        game, texts = self.game, self.pictures["texts"]
+        pic = self.pictures["pictures"][game["picture"]]
+        fields = {**self.fields, "item": pic["title"]}
+        plan["game"], plan["picture"] = "picture", {"id": pic["id"]}
+        if game["turns"] == 0:
+            game["turns"] = 1
+            plan["picture"]["draw"] = True
+            plan["fixed"] = fill(texts["draw"], fields) + " " + fill(texts["ask"], fields)
+            return plan
+        game["turns"] += 1
+        if not heard:
+            plan["fixed"] = fill(texts["not_heard"], fields)
+            return plan
+        if re.search(r"[a-z]{2,}", REVIEW_FILLER.sub("", STOP_GAME.sub("", PICTURE_DONE.sub("", heard))), re.I):
+            game["said"].append(heard)  # for the review; not a line with only "I am done" or "okay"
+        hits = [(i, w) for i, w in things_named(pic, heard) if i not in game["named"]]
+        game["named"] |= {i for i, _ in hits}
+        game["stuck"] = 0 if hits else game["stuck"] + 1
+        named = sum(1 for i in game["named"] if "step" in pic["things"][i])
+        full = named >= pic["need"]
+        said_done = bool(PICTURE_DONE.search(heard)) or (len(heard.split()) <= 3 and bool(STOP_GAME.search(heard)))
+        end = full or said_done or game["stuck"] >= PICTURE_STUCK_END
+        plan["picture"].update(named=named, total=pic["counted"], new=len(hits))
+        if end:
+            line = self.picture_line("end_full" if full else "end_early", fields)
+            self.game = None
+            plan["picture"]["end"] = True
+        elif hits:
+            line = self.picture_line("more", fields)
+        else:  # nothing new: point at a part of the picture that has a thing not named yet
+            left = [t for i, t in enumerate(pic["things"]) if "step" in t and i not in game["named"]]
+            thing = random.choice(left)
+            line, plan["picture"]["wiggle"] = thing["where"], thing["step"]
+        line = (self.praise(hits, fields) + " " if hits else "") + line
+        if end and game["said"]:  # turn() adds the review, then the offer
+            plan["review"] = {"picture": pic["id"], "lines": list(game["said"])}
+        offer = end and not plan["review"]
+        if WORRY.search(heard) or not (hits or said_done):  # Gemma answers first: it can see a hurt child
+            plan["block"], plan["after"], plan["offer_after"] = fill(texts["gemma"], fields), line, offer
+        else:
+            plan["fixed"] = line + (" " + self.next_offer() if offer else "")
+        return plan
+
+    def picture_review(self, lines: list, pic: dict):
+        """The review at the end of a picture (REVIEW_ASK): {"heard": the child's sentences, "better": [{"text",
+        "new": indexes of new or changed words}], "same": no change, "left_out": sentences that failed a check}.
+        None if Gemma's answer is unusable or no sentence passes the checks. The journal gets counts only."""
+        heard, personal = [], []
+        for line in lines:
+            found = personal_words(line, self.profile["name"])  # K-D8, as for Toffee's replies
+            for s in split_parts(line):
+                s = " ".join(s.split())
+                heard.append(s if s[-1] in ".!?" else s + ".")
+                personal.append(found)
+        numbered = "\n".join(f"{n}. {s}" for n, s in enumerate(heard, 1))
+        got = ask_json(REVIEW_ASK.format(title=pic["title"]) + REVIEW_FORMAT + "\n\n" + numbered, self.config,
+                       "picture review").get("sentences")
+        if not isinstance(got, list) or len(got) != len(heard):
+            print(f"web: picture review not shown: {len(got) if isinstance(got, list) else 'no'} sentences back for "
+                  f"{len(heard)}", file=sys.stderr, flush=True)
+            return None
+        safe = {w for t in pic["things"] for phrase in t["words"] for w in words_of(phrase)}  # the picture's words
+        safe |= {norm(w) for w in REVIEW_NOT_PERSONAL}
+        better, left_out, same = [], 0, True
+        for h, b, found in zip(heard, got, personal):
+            b = " ".join(NOISE.sub("", re.sub(r"^\s*\d+[.)]\s*", "", b)).replace('"', "").split()) if isinstance(b, str) else ""
+            words = set(words_of(b))
+            if (not re.search(r"[A-Za-z]", b) or not review_keeps_ideas(h, b) or BAD_WORDS & words
+                    or (found - safe) & words or re.search(r"\d{3,}", b)):
+                left_out += 1
+                continue
+            b = say_numbers(b) + ("" if b[-1] in ".!?" else ".")
+            new, changed = changed_words(h, b)
+            same = same and not changed
+            better.append({"text": b, "new": new})
+        if not better:
+            print(f"web: picture review not shown: all {left_out} sentences failed a check", file=sys.stderr, flush=True)
+            return None
+        return {"heard": heard, "better": better, "same": same and not left_out, "left_out": left_out}
+
     def plan(self, heard: str) -> dict:
         """Decide what this turn does, and update the game state. Returns block (an extra instruction for Gemma
         this turn), fixed (a reply without Gemma), offer_after (offer the next game after the reply), game (the game
         this turn belongs to), answer (the kind of answer to an offer), secret (a word Toffee must not say) and
         no_question (a "give" turn: the code removes any question from the reply)."""
         plan = {"block": "", "fixed": "", "offer_after": False, "game": "", "answer": "", "secret": "",
-                "no_question": False}
+                "no_question": False, "after": "", "picture": None, "review": None}
         offered, named = self.offer, game_named(heard, bool(self.offer))
+        in_picture = bool(self.game) and self.game["id"] == "picture"
+        if named and in_picture and not re.search(r"\b(game|let'?s play)\b", heard, re.I):
+            named = ""  # "the silly dog wants to play" describes the picture; it does not ask for a game
+        if (not named and PICTURE_WISH.search(heard) and (offered or PLAY_WISH.search(heard))
+                and self.pictures_open()):
+            named = "picture"
         if offered:
             self.offer = ""
             kind = "named" if named and not DONT_WANT.search(heard) else answer_kind(heard)
@@ -845,7 +1225,7 @@ class Session:
             if kind == "empty":
                 self.offer = offered
                 plan["fixed"] = (f"I did not hear you, {self.fields['child']}. "
-                                 + fill(self.games["games"][offered]["offer"], self.fields))
+                                 + fill(self.activity_text(offered, "offer"), self.fields))
                 return plan
             if kind == "another":
                 plan["fixed"] = "Okay! " + self.next_offer()
@@ -856,17 +1236,20 @@ class Session:
                 plan["block"] = fill(self.games[key], self.fields)
                 return plan
             if kind in ("yes", "named"):
+                if (named or offered) == "picture" and not self.pictures_open():  # approval taken back since Start
+                    plan["fixed"] = self.pictures["texts"]["no_picture"] + " " + self.next_offer()
+                    return plan
                 self.start_game(named or offered)
             else:  # "other": the child talks about something else
                 self.free_turns = 0
         elif named and not (self.game and self.game["id"] == named):
             self.start_game(named)
-        elif self.game and len(heard.split()) <= 5 and STOP_GAME.search(heard):
+        elif self.game and not in_picture and len(heard.split()) <= 5 and STOP_GAME.search(heard):
             plan["game"], self.game = self.game["id"], None
             plan["block"], plan["offer_after"] = fill(self.games["end_game"], self.fields), True
             return plan
         if self.game:
-            return self.game_turn(heard, plan)
+            return self.picture_turn(heard, plan) if self.game["id"] == "picture" else self.game_turn(heard, plan)
         self.free_turns += 1
         if self.free_turns >= FREE_TURNS:
             plan["block"], plan["offer_after"] = fill(self.games["before_offer"], self.fields), True
@@ -907,8 +1290,8 @@ class Session:
         if p.get("next_topic"):
             return f"Hi {p['name']}! I missed you! Last time we talked about {p['next_topic']}. {offer}"
         last = p.get("last_game") or {}
-        if last.get("id") in self.games["games"]:
-            said = fill(self.games["games"][last["id"]]["last_time"], {**self.fields, "item": last.get("item", "")})
+        if last.get("id") in self.games["games"] or (last.get("id") == "picture" and self.pictures):
+            said = fill(self.activity_text(last["id"], "last_time"), {**self.fields, "item": last.get("item", "")})
             return f"Hi {p['name']}! I missed you! {said} {offer}"
         return f"Hi {p['name']}! Welcome back! {offer}"
 
@@ -922,6 +1305,10 @@ class Session:
             level = level_info(profile["level"])
             if level is None:
                 raise TalkerError(400, f"Please choose an English level for {profile['name']}: long press the name.")
+            try:  # before GPU work: a broken profile field stops here (K-D22)
+                self.star_level, star_from = star_level(profile)
+            except TypeError as e:
+                raise TalkerError(500, "could not start: the profile's level_ratings field is broken") from e
             free, _, big = gpu_state()
             if big or free < NEED_FREE_MIB:
                 raise TalkerError(409, "Not now: the computer is busy with other work. Please try later.")
@@ -942,43 +1329,60 @@ class Session:
                 self.stop_all()
                 self.state = "off"
                 raise TalkerError(500, f"could not start: {e}") from e
-            self.profile = profile
-            self.reset_talk()
-            ideas = pick_ideas(profile)
-            fields = {**{k: str(v) for k, v in self.config.items() if isinstance(v, (str, int))},
-                      **{"child": profile["name"], "age": str(profile["age"]),
-                         "level": level[1], "grown_ups": profile["grown_ups"],
-                         "topic_ideas": ", ".join(ideas),
-                         "past_topics": ", ".join(profile.get("past_topics") or []) or "nothing yet"}}
-            self.system = fill(self.persona, fields)
-            last = profile.get("next_topic") or ""
-            self.fields = {"child": profile["name"], "character": self.config["character"],
-                           "animal": self.config["animal"], "choice_a": last or ideas[0],
-                           "choice_b": ideas[1] if last else ideas[2]}
-            self.deck = self.shuffled(avoid=profile.get("first_game", ""))
-            profile["first_game"] = self.deck[0]
-            # Read before this session's talk file exists, so the last 3 files are earlier sessions.
-            self.asked_before = [(question_words(q), q) for q in past_questions(profile["name"], self.config["character"])]
-            bonus, today = 0, date.today().isoformat()
-            if today not in profile["days"]:
-                profile["days"].append(today)
-                if len(profile["days"]) > 1:  # coming back on a new day
-                    bonus = NEW_DAY_STARS
-                    profile["stars"] += bonus
-            self.today = {"turns": 0, "words": 0, "stars": bonus, "stickers": []}
-            greeting = self.greeting(created)
-            self.history = [{"role": "assistant", "content": greeting}]
-            self.talk = TalkFile(profile["name"], self.config["character"])
-            self.talk.said(self.config["character"], greeting)
-            self.profiles.save()
-            greet = self.speak(greeting, "happy")
-            self.last_turn = self.started = time.monotonic()
-            self.state, self.empty_streak, self.prev_support = "on", 0, False
-            start_ms = round((time.perf_counter() - t0) * 1000)
-            log_line({"kind": "start", "start_ms": start_ms, "new_profile": created, "day_bonus": bonus,
-                      "offer": bool(self.offer), "next_topic": bool(last), "questions_before": len(self.asked_before)})
-            return {"state": "on", "start_ms": start_ms, "profile": self.public_profile(), "greet": greet,
-                    "stars_added": bonus}
+            # After the models load, any failure frees them again and goes back to "off" (K-D5), so Toffee never
+            # stays "starting" with the GPU full.
+            try:
+                self.talk = None
+                self.profile = profile
+                self.reset_talk()
+                ideas = pick_ideas(profile)
+                fields = {**{k: str(v) for k, v in self.config.items() if isinstance(v, (str, int))},
+                          **{"child": profile["name"], "age": str(profile["age"]),
+                             "level": level[1], "grown_ups": profile["grown_ups"],
+                             "topic_ideas": ", ".join(ideas),
+                             "past_topics": ", ".join(profile.get("past_topics") or []) or "nothing yet"}}
+                self.system = fill(self.persona, fields)
+                last = profile.get("next_topic") or ""
+                self.fields = {"child": profile["name"], "character": self.config["character"],
+                               "animal": self.config["animal"], "choice_a": last or ideas[0],
+                               "choice_b": ideas[1] if last else ideas[2]}
+                self.deck = self.shuffled(avoid=profile.get("first_game", ""))
+                profile["first_game"] = self.deck[0]
+                if self.pictures_open():  # a new picture comes first (K-D23)
+                    self.deck.insert(0, "picture")
+                # Read before this session's talk file exists, so the last 3 files are earlier sessions.
+                self.asked_before = [(question_words(q), q) for q in past_questions(profile["name"], self.config["character"])]
+                bonus, today = 0, date.today().isoformat()
+                if today not in profile["days"]:
+                    profile["days"].append(today)
+                    if len(profile["days"]) > 1:  # coming back on a new day
+                        bonus = NEW_DAY_STARS
+                        profile["stars"] += bonus
+                self.today = {"turns": 0, "words": 0, "stars": bonus, "stickers": []}
+                greeting = self.greeting(created)
+                self.history = [{"role": "assistant", "content": greeting}]
+                self.talk = TalkFile(profile["name"], self.config["character"])
+                self.talk.said(self.config["character"], greeting)
+                self.profiles.save()
+                greet = self.speak(greeting, "happy")
+                self.last_turn = self.started = time.monotonic()
+                self.state, self.empty_streak, self.prev_support = "on", 0, False
+                start_ms = round((time.perf_counter() - t0) * 1000)
+                log_line({"kind": "start", "start_ms": start_ms, "new_profile": created, "day_bonus": bonus,
+                          "star_level": self.star_level, "star_from": star_from,
+                          "offer": bool(self.offer), "next_topic": bool(last), "questions_before": len(self.asked_before)})
+                return {"state": "on", "start_ms": start_ms, "profile": self.public_profile(), "greet": greet,
+                        "stars_added": bonus}
+            except (TalkerError, OSError, LookupError, TypeError, ValueError, AttributeError) as e:
+                self.stop_all()
+                if self.talk is not None:
+                    self.talk.write("# end (start failed)")
+                self.state, self.profile, self.talk = "off", None, None
+                what = f"{type(e).__name__}: {e}" if isinstance(e, TalkerError) else type(e).__name__  # no profile text
+                print(f"web: start failed after the models loaded: {what}", file=sys.stderr, flush=True)
+                if isinstance(e, TalkerError):
+                    raise
+                raise TalkerError(500, f"could not start: {type(e).__name__}") from e
 
     def wait_ready(self, name: str, url: str, t0: float) -> None:
         while time.perf_counter() - t0 < START_TIMEOUT_S:
@@ -1155,9 +1559,9 @@ class Session:
             self.child_turns += 1 if heard else 0
             t1 = time.perf_counter()
             time_up = time.monotonic() - self.started >= 60 * self.config["session_minutes"]
-            raw, acted = "", []
+            raw, acted, hurt = "", [], False
             plan = {"block": "", "fixed": "", "offer_after": False, "game": "", "answer": "", "secret": "",
-                    "no_question": False}
+                    "no_question": False, "after": "", "picture": None, "review": None}
             if time_up:  # K-D13: a playful goodbye, then the page ends the session
                 if self.bye_topic is None:
                     self.bye_topic = "" if self.hurt_near_end() else self.topics_now()[1]
@@ -1184,6 +1588,8 @@ class Session:
                     if hurt:  # a hurt, scared or sad child: no game and no offer now
                         self.last_hurt, self.game, self.offer, self.free_turns = self.child_turns, None, "", 0
                         plan["offer_after"] = False
+                        if plan["picture"]:
+                            plan["picture"]["end"] = True
                     if feeling == "gentle":  # sorry, grown-up, trust: never a game offer or a dropped question after it
                         plan["offer_after"] = plan["no_question"] = False
                     if plan["no_question"] and not hurt and not UNSURE_REPLY.search(reply):
@@ -1194,11 +1600,28 @@ class Session:
                         if "?" not in reply and not INVITE.search(reply):
                             reply += " " + INVITES[self.child_turns % len(INVITES)]
                             acted.append("give turn: invitation added")
+                    if plan["after"] and feeling != "gentle":  # picture talk: Gemma's line, then code's (K-D23)
+                        reply = ((drop_questions(reply) or "") + " " + plan["after"]).strip()
+                        acted.append("picture: line added")
                     if not plan["game"] and not plan["offer_after"]:  # free talk: Toffee's questions, for the repeat check
                         self.asked += [(question_words(q), q) for q in questions_in(reply)]
                     if plan["offer_after"]:  # Gemma's questions go; the offer is the one question
                         reply = (drop_questions(reply) or "That was fun!") + " " + self.next_offer()
             t2 = time.perf_counter()
+            spoken, parts, review = reply, None, None
+            if plan["review"] and feeling != "gentle" and not hurt:  # the picture ended: the review, then the offer
+                review = self.picture_review(plan["review"]["lines"], self.pictures["pictures"][plan["review"]["picture"]])
+                offer = self.next_offer()
+                if review:
+                    intro = self.picture_line("review_same" if review["same"] else "review_intro", self.fields)
+                    head = split_parts(say_numbers(f"{reply} {intro}"))
+                    parts = head + [b["text"] for b in review["better"]] + split_parts(say_numbers(offer))
+                    review["first"] = len(head)  # parts[first:first + len(better)] are the corrected sentences
+                    spoken = " ".join(parts)
+                else:
+                    spoken = f"{reply} {offer}"
+                reply = f"{reply} {offer}"  # the history keeps the offer, not the corrected sentences
+            t3 = time.perf_counter()
             self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": reply}]
             self.empty_streak = 0 if heard else self.empty_streak + 1
             support = needs_words(heard, self.empty_streak)
@@ -1206,7 +1629,7 @@ class Session:
             # Stars and stickers reward effort, never correctness (K-D12).
             brave = self.prev_support and words >= 3
             self.prev_support = support
-            added = (1 if words else 0) + (1 if words >= 5 else 0)
+            added = 1 if words >= STAR_WORDS[self.star_level] else 0  # K-D22
             before = p["stars"]
             p["stars"] += added
             p["turns"] += 1 if words else 0
@@ -1224,15 +1647,16 @@ class Session:
             except OSError as e:
                 print(f"web: cannot save profiles: {e}", file=sys.stderr, flush=True)
 
-            text = reply
-            praise = ([f"Yay, {p['name']}! You have {p['stars']} stars!"] if celebrate else []) + \
-                     [f"You got the {title} sticker!" for _, title in new]
-            if praise and not time_up and feeling != "gentle":  # no fanfare after hurt or sadness
-                first, *rest = split_parts(reply) or [""]
-                text = " ".join([first] + praise + rest)
+            # Toffee never says stars or stickers (K-D22): the page shows them. No confetti or sticker note right
+            # after a gentle reply (hurt, scared or sad child): they wait for the next turn that is not gentle.
+            fanfare, shown = celebrate or self.held_celebrate, self.held_stickers + [title for _, title in new]
+            held = feeling == "gentle" and (fanfare or bool(shown))
+            self.held_celebrate, self.held_stickers = (fanfare, shown) if feeling == "gentle" else (False, [])
+            if feeling == "gentle":
+                fanfare, shown = False, []
             if talk:
                 talk.said(p["name"], heard or "(nothing heard)")
-                talk.said(self.config["character"], text)
+                talk.said(self.config["character"], spoken)
             self.personal |= personal_words(heard, p["name"])
             free_talk = not time_up and not plan["game"] and not plan["fixed"] and plan["answer"] in ("", "other")
             if free_talk and for_topics(heard, reply, feeling):  # never games, hurt, scared, sad or unclear turns
@@ -1240,21 +1664,25 @@ class Session:
                 self.last_part = "talk"
             elif heard and plan["game"] and self.game_items:
                 self.last_part = {"id": plan["game"], "item": self.game_items[0]}
-            if heard and not time_up and plan["game"] in ("", "teach", "story") and plan["answer"] in ("", "other"):
+            if heard and not time_up and plan["game"] in ("", "teach", "story", "picture") and plan["answer"] in ("", "other"):
                 self.rate_lines.append(heard)
-            voice = self.speak(text, feeling)
+            voice = self.speak(spoken, feeling, parts)
             self.last_turn = time.monotonic()
             numbers = {"stt_ms": stt.get("stt_ms"), "stt_total_ms": round((t1 - t0) * 1000),
                        "llm_ms": round((t2 - t1) * 1000), "audio_s": stt.get("audio_s"),
-                       "heard_words": words, "reply_words": len(reply.split()), "raw_words": len(raw.split())}
+                       "heard_words": words, "reply_words": len(spoken.split()), "raw_words": len(raw.split())}
+            review_log = None if not plan["review"] else "not shown" if not review else {
+                "sentences": len(review["heard"]), "read": len(review["better"]), "left_out": review["left_out"],
+                "changed": sum(len(b["new"]) for b in review["better"]), "ms": round((t3 - t2) * 1000)}
             log_line({"kind": "turn", "id": voice["id"], "feeling": feeling, "checks": acted,
                       "parts": len(voice["parts"]), "support": support, "stars_added": added,
-                      "celebrate": celebrate, "new_stickers": len(new), "bye": time_up,
+                      "celebrate": celebrate, "new_stickers": len(new), "fanfare_held": held, "bye": time_up,
                       "game": plan["game"], "answer": plan["answer"], "offer": bool(self.offer), "give": plan["no_question"],
-                      "question": bool(questions_in(reply)), **numbers})
-            return {**voice, "heard": heard, "reply": text, "feeling": feeling, "support": support,
-                    "stars_added": added, "stars_total": p["stars"], "celebrate": celebrate,
-                    "new_stickers": [title for _, title in new], "bye": time_up, **numbers}
+                      "question": bool(questions_in(reply)), "picture": plan["picture"], "review": review_log,
+                      **numbers})
+            return {**voice, "heard": heard, "reply": spoken, "feeling": feeling, "support": support,
+                    "stars_added": added, "stars_total": p["stars"], "celebrate": fanfare,
+                    "new_stickers": shown, "bye": time_up, "picture": plan["picture"], "review": review, **numbers}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1312,6 +1740,31 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "max-age=86400")
                 self.end_headers()
                 self.wfile.write(data)
+            elif self.path == "/pictures":  # the parent's page: approve pictures (K-D23)
+                page = PICTURES_PAGE.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(page)
+            elif self.path == "/pictures.json":
+                s = self.session
+                pics = s.pictures["pictures"] if s.pictures else {}
+                self.send_json(200, {"pictures": [{"id": pid, "title": pic["title"], "things": pic["counted"],
+                                                   "approved": pid in s.approved} for pid, pic in pics.items()]})
+            elif self.path.startswith("/picture/"):
+                s = self.session
+                pic = s.pictures["pictures"].get(self.path[len("/picture/"):]) if s.pictures else None
+                if pic is None:
+                    raise TalkerError(404, "no such picture")
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(pic["bytes"])))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+                self.end_headers()
+                self.wfile.write(pic["bytes"])
             elif self.path == "/status":
                 s = self.session
                 self.send_json(200, {"state": s.state, "character": s.config["character"],
@@ -1323,10 +1776,13 @@ class Handler(BaseHTTPRequestHandler):
                 name = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("name", [""])[0]
                 self.send_json(200, self.session.profiles.details(name))
             elif self.path.startswith("/audio/"):
-                m = re.fullmatch(r"/audio/([0-9a-f]{12})/(\d{1,2})", self.path)
+                m = re.fullmatch(r"/audio/([0-9a-f]{12})/(\d{1,3})(/mouth)?", self.path)  # a long review: 100+ parts
                 audio = self.session.audio.get(m.group(1)) if m else None
                 if audio is None:
                     raise TalkerError(404, "no such audio")
+                if m.group(3):  # the loudness track for the page's mouth
+                    self.send_json(200, {"frame_ms": MOUTH_FRAME_MS, "levels": audio.get_mouth(int(m.group(2)))})
+                    return
                 data = audio.get(int(m.group(2)))
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/ogg")
@@ -1386,6 +1842,22 @@ class Handler(BaseHTTPRequestHandler):
                     s.profiles.keep_level(name)
                 log_line({"kind": "level suggestion kept"})
                 self.send_json(200, {"ok": True})
+            elif self.path == "/pictures/approve":
+                req = self.json_body()
+                s, pid, yes = self.session, req.get("id"), req.get("approved")
+                if not s.pictures or pid not in s.pictures["pictures"] or not isinstance(yes, bool):
+                    raise TalkerError(400, "need a picture id and approved: true or false")
+                with s.lock:
+                    new = {k: v for k, v in s.approved.items() if k != pid}
+                    if yes:
+                        new[pid] = date.today().isoformat()
+                    try:
+                        save_approved(APPROVED, new)
+                    except OSError as e:
+                        raise TalkerError(500, f"could not save the approval ({e.strerror})") from e
+                    s.approved = new
+                log_line({"kind": "picture approval", "picture": pid, "approved": yes})
+                self.send_json(200, {"ok": True, "id": pid, "approved": yes})
             elif self.path == "/turn":
                 audio = self.body(MAX_UPLOAD)
                 if not audio:
@@ -1420,11 +1892,14 @@ def main() -> int:
             if not path.exists():
                 raise FileNotFoundError(path)
         games = load_games(GAMES_FILE)
+        pictures, approved = load_pictures(PICTURES_FILE), load_approved(APPROVED)
+        if not PICTURES_PAGE.exists():
+            raise FileNotFoundError(PICTURES_PAGE)
         profiles = Profiles(PROFILES)
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError, ProfileError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ProfileError) as e:
         print(f"web: cannot start: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
-    Handler.session = Session(config, persona, profiles, games)
+    Handler.session = Session(config, persona, profiles, games, pictures, approved)
     try:
         server = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:

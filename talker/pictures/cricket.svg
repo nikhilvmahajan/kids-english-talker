@@ -1,0 +1,156 @@
+<!-- Toffee's picture: a cricket match. Drawn by Claude as SVG (2026-12-14). Each g.step is drawn in order; .bg fades in first. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560">
+  <rect class="bg" x="0" y="0" width="800" height="300" fill="#bfe9ff"/>
+  <rect class="bg" x="0" y="290" width="800" height="270" fill="#7ec85a"/>
+  <rect class="bg" x="120" y="404" width="560" height="48" fill="#e2c98f"/>
+
+  <g class="step">
+    <circle cx="420" cy="70" r="34" fill="#ffd23f"/>
+    <g stroke="#f4a300" stroke-width="4">
+      <line x1="420" y1="26" x2="420" y2="14"/><line x1="420" y1="114" x2="420" y2="126"/>
+      <line x1="376" y1="70" x2="364" y2="70"/><line x1="464" y1="70" x2="476" y2="70"/>
+      <line x1="389" y1="39" x2="380" y2="30"/><line x1="451" y1="101" x2="460" y2="110"/>
+      <line x1="451" y1="39" x2="460" y2="30"/><line x1="389" y1="101" x2="380" y2="110"/>
+    </g>
+    <path transform="translate(90 40)" d="M0 34 a22 22 0 0 1 28 -26 a30 30 0 0 1 56 2 a22 22 0 0 1 20 34 Z" fill="#ffffff"/>
+    <path transform="translate(570 40) scale(.8)" d="M0 34 a22 22 0 0 1 28 -26 a30 30 0 0 1 56 2 a22 22 0 0 1 20 34 Z" fill="#ffffff"/>
+  </g>
+  <g class="step">
+    <rect x="540" y="140" width="100" height="154" fill="#f8bbd0"/>
+    <path d="M558 160 h22 v24 h-22 Z M600 160 h22 v24 h-22 Z M558 204 h22 v24 h-22 Z M600 204 h22 v24 h-22 Z M558 248 h22 v24 h-22 Z M600 248 h22 v24 h-22 Z" fill="#fff8e1"/>
+    <rect x="650" y="186" width="130" height="108" fill="#ffe082"/>
+    <path d="M668 204 h24 v24 h-24 Z M704 204 h24 v24 h-24 Z M740 204 h24 v24 h-24 Z M668 248 h24 v24 h-24 Z M704 248 h24 v24 h-24 Z M740 248 h24 v24 h-24 Z" fill="#fff8e1"/>
+  </g>
+  <g class="step">
+    <path d="M82 296 L88 196 L104 196 L110 296 Z" fill="#8b5a2b"/>
+    <circle cx="66" cy="176" r="40" fill="#43a047"/><circle cx="150" cy="186" r="36" fill="#43a047"/>
+    <circle cx="112" cy="146" r="48" fill="#43a047"/><circle cx="96" cy="208" r="32" fill="#43a047"/>
+  </g>
+  <g class="step">
+    <rect x="220" y="252" width="290" height="44" fill="#e8a87c"/>
+    <path d="M220 274 H510 M262 252 V274 M330 252 V274 M398 252 V274 M466 252 V274 M296 274 V296 M364 274 V296 M432 274 V296" stroke="#c47a52" stroke-width="2" fill="none"/>
+    <rect x="214" y="244" width="302" height="9" fill="#d7ccc8"/>
+    <path d="M284 246 V272 M296 246 V272" stroke="#37474f" stroke-width="6" fill="none"/>
+    <path d="M277 248 L303 248 L300 216 L280 216 Z" fill="#e53935"/>
+    <line x1="281" y1="222" x2="274" y2="242" stroke="#8d5524" stroke-width="5"/>
+    <line x1="299" y1="222" x2="312" y2="198" stroke="#8d5524" stroke-width="5"/>
+    <circle cx="290" cy="204" r="11" fill="#8d5524"/>
+    <path d="M279 202 a11 11 0 0 1 22 0 q-11 -5 -22 0 Z" fill="#1b1b1b"/>
+    <path d="M359 246 V272 M371 246 V272" stroke="#c68642" stroke-width="5" fill="none"/>
+    <path d="M350 250 L380 250 L375 216 L355 216 Z" fill="#ff6fa8"/>
+    <line x1="356" y1="222" x2="344" y2="198" stroke="#c68642" stroke-width="5"/>
+    <line x1="374" y1="222" x2="386" y2="198" stroke="#c68642" stroke-width="5"/>
+    <circle cx="365" cy="204" r="11" fill="#c68642"/>
+    <path d="M354 202 a11 11 0 0 1 22 0 q-11 -5 -22 0 Z" fill="#1b1b1b"/>
+    <path d="M354 204 q-4 9 -2 16 M376 204 q4 9 2 16" stroke="#1b1b1b" stroke-width="3.5" fill="none"/>
+    <path d="M434 246 V272 M446 246 V272" stroke="#5d4037" stroke-width="6" fill="none"/>
+    <path d="M427 248 L453 248 L450 216 L430 216 Z" fill="#26a69a"/>
+    <line x1="431" y1="222" x2="424" y2="242" stroke="#a0522d" stroke-width="5"/>
+    <line x1="449" y1="222" x2="456" y2="242" stroke="#a0522d" stroke-width="5"/>
+    <circle cx="440" cy="204" r="11" fill="#a0522d"/>
+    <path d="M429 202 a11 11 0 0 1 22 0 Z" fill="#fb8c00"/>
+    <line x1="449" y1="201" x2="459" y2="203" stroke="#fb8c00" stroke-width="3"/>
+  </g>
+  <g class="step">
+    <path d="M158 376 h5 v64 h-5 Z M167 376 h5 v64 h-5 Z M176 376 h5 v64 h-5 Z" fill="#f5e1b0"/>
+    <rect x="156" y="371" width="27" height="4" fill="#f5e1b0"/>
+    <path d="M612 376 h5 v64 h-5 Z M621 376 h5 v64 h-5 Z M630 376 h5 v64 h-5 Z" fill="#f5e1b0"/>
+    <rect x="610" y="371" width="27" height="4" fill="#f5e1b0"/>
+  </g>
+  <g class="step">
+    <polyline points="104,404 122,412 118,440" stroke="#37474f" stroke-width="8" fill="none"/>
+    <polyline points="96,404 112,416 102,440" stroke="#37474f" stroke-width="8" fill="none"/>
+    <rect x="113" y="412" width="12" height="27" rx="3" fill="#ffffff"/>
+    <rect x="99" y="417" width="12" height="22" rx="3" fill="#ffffff"/>
+    <ellipse cx="122" cy="442" rx="8" ry="4" fill="#333"/><ellipse cx="104" cy="442" rx="8" ry="4" fill="#333"/>
+    <path d="M90 408 L112 408 L122 374 L100 370 Z" fill="#43a047"/>
+    <line x1="116" y1="380" x2="140" y2="398" stroke="#c68642" stroke-width="5"/>
+    <line x1="108" y1="382" x2="136" y2="406" stroke="#c68642" stroke-width="5"/>
+    <ellipse cx="142" cy="398" rx="9" ry="8" fill="#ff9800"/>
+    <ellipse cx="138" cy="407" rx="9" ry="8" fill="#ff9800"/>
+    <circle cx="118" cy="358" r="12" fill="#c68642"/>
+    <path d="M106 356 a12 12 0 0 1 24 0 Z" fill="#fdd835"/>
+    <line x1="129" y1="356" x2="139" y2="358" stroke="#fdd835" stroke-width="3"/>
+    <circle cx="125" cy="359" r="1.8" fill="#222"/>
+  </g>
+  <g class="step">
+    <line x1="206" y1="400" x2="200" y2="438" stroke="#283593" stroke-width="7"/>
+    <line x1="219" y1="400" x2="226" y2="438" stroke="#283593" stroke-width="7"/>
+    <rect x="193" y="412" width="13" height="28" rx="3" fill="#ffffff"/>
+    <rect x="219" y="412" width="13" height="28" rx="3" fill="#ffffff"/>
+    <ellipse cx="199" cy="443" rx="9" ry="4" fill="#333"/><ellipse cx="228" cy="443" rx="9" ry="4" fill="#333"/>
+    <path d="M198 404 L228 404 L224 362 L202 362 Z" fill="#1e88e5"/>
+    <line x1="234" y1="372" x2="243" y2="389" stroke="#6d4c41" stroke-width="5"/>
+    <polygon points="248.3,384.9 235.9,391.2 257.5,433.8 269.9,427.6" fill="#f3dca0"/>
+    <line x1="204" y1="370" x2="236" y2="380" stroke="#8d5524" stroke-width="5"/>
+    <line x1="222" y1="368" x2="238" y2="376" stroke="#8d5524" stroke-width="5"/>
+    <circle cx="213" cy="348" r="13" fill="#8d5524"/>
+    <path d="M200 347 a13 13 0 0 1 26 0 Z" fill="#1565c0"/>
+    <line x1="225" y1="346" x2="234" y2="347" stroke="#1565c0" stroke-width="3"/>
+    <path d="M226 350 q7 3 4 12" stroke="#9e9e9e" stroke-width="2" fill="none"/>
+    <circle cx="221" cy="351" r="1.8" fill="#222"/>
+  </g>
+  <g class="step">
+    <line x1="552" y1="402" x2="536" y2="438" stroke="#455a64" stroke-width="7"/>
+    <polyline points="566,402 584,426 598,436" stroke="#455a64" stroke-width="7" fill="none"/>
+    <ellipse cx="533" cy="442" rx="9" ry="4" fill="#333"/><ellipse cx="602" cy="439" rx="9" ry="4" fill="#333"/>
+    <path d="M546 404 L574 404 L566 362 L544 364 Z" fill="#e53935"/>
+    <line x1="562" y1="368" x2="574" y2="322" stroke="#a0522d" stroke-width="5"/>
+    <line x1="548" y1="370" x2="528" y2="392" stroke="#a0522d" stroke-width="5"/>
+    <circle cx="552" cy="348" r="13" fill="#a0522d"/>
+    <path d="M539 346 a13 13 0 0 1 26 0 q-13 -5 -26 0 Z" fill="#1b1b1b"/>
+    <circle cx="545" cy="350" r="1.8" fill="#222"/>
+  </g>
+  <g class="step">
+    <line x1="684" y1="404" x2="682" y2="438" stroke="#263238" stroke-width="7"/>
+    <line x1="696" y1="404" x2="698" y2="438" stroke="#263238" stroke-width="7"/>
+    <ellipse cx="680" cy="442" rx="8" ry="4" fill="#333"/><ellipse cx="700" cy="442" rx="8" ry="4" fill="#333"/>
+    <path d="M675 406 L705 406 L701 344 L679 344 Z" fill="#fafafa"/>
+    <line x1="680" y1="352" x2="670" y2="394" stroke="#8d5524" stroke-width="5"/>
+    <line x1="700" y1="352" x2="710" y2="394" stroke="#8d5524" stroke-width="5"/>
+    <circle cx="690" cy="330" r="13" fill="#8d5524"/>
+    <path d="M684 336 q6 3 12 0" stroke="#1b1b1b" stroke-width="2.5" fill="none"/>
+    <path d="M677 318 q0 -17 13 -17 q13 0 13 17 Z" fill="#fff3c4"/>
+    <ellipse cx="690" cy="318" rx="24" ry="5" fill="#fff3c4"/>
+  </g>
+  <g class="step">
+    <g stroke="#ffffff" stroke-width="3">
+      <line x1="418" y1="343" x2="448" y2="337"/><line x1="420" y1="352" x2="458" y2="350"/><line x1="418" y1="361" x2="446" y2="363"/>
+    </g>
+    <circle cx="403" cy="352" r="11" fill="#c62828"/>
+    <path d="M400 341.5 q6 10.5 0 21" stroke="#ffffff" stroke-width="1.6" fill="none"/>
+  </g>
+  <g class="step">
+    <polyline points="598,500 584,516 588,538" stroke="#37474f" stroke-width="7" fill="none"/>
+    <polyline points="610,500 600,518 608,538" stroke="#37474f" stroke-width="7" fill="none"/>
+    <ellipse cx="586" cy="542" rx="8" ry="4" fill="#333"/><ellipse cx="610" cy="542" rx="8" ry="4" fill="#333"/>
+    <line x1="602" y1="476" x2="575" y2="498" stroke="#a0522d" stroke-width="5"/>
+    <path d="M592 504 L616 502 L612 466 L590 468 Z" fill="#fdd835"/>
+    <line x1="594" y1="474" x2="568" y2="488" stroke="#a0522d" stroke-width="5"/>
+    <circle cx="596" cy="454" r="12" fill="#a0522d"/>
+    <path d="M584 452 a12 12 0 0 1 24 0 Z" fill="#e53935"/>
+    <line x1="586" y1="451" x2="576" y2="453" stroke="#e53935" stroke-width="3"/>
+    <circle cx="589" cy="456" r="1.8" fill="#222"/>
+  </g>
+  <g class="step">
+    <path d="M302 494 q-14 -8 -12 -24" stroke="#c8915a" stroke-width="5" fill="none"/>
+    <line x1="312" y1="506" x2="296" y2="520" stroke="#c8915a" stroke-width="6"/>
+    <line x1="320" y1="508" x2="310" y2="526" stroke="#c8915a" stroke-width="6"/>
+    <line x1="346" y1="506" x2="362" y2="520" stroke="#c8915a" stroke-width="6"/>
+    <line x1="340" y1="508" x2="350" y2="526" stroke="#c8915a" stroke-width="6"/>
+    <ellipse cx="328" cy="498" rx="28" ry="13" fill="#c8915a"/>
+    <circle cx="360" cy="484" r="12" fill="#c8915a"/>
+    <ellipse cx="372" cy="488" rx="8" ry="5" fill="#c8915a"/>
+    <ellipse cx="354" cy="476" rx="5" ry="9" fill="#7a4a1f"/>
+    <path d="M371 493 q2 7 6 2 Z" fill="#ff8a80"/>
+    <circle cx="379" cy="487" r="2.6" fill="#222"/><circle cx="363" cy="480" r="1.8" fill="#222"/>
+  </g>
+  <g class="step">
+    <rect x="36" y="494" width="84" height="42" rx="10" fill="#5c6bc0"/>
+    <path d="M56 496 q22 -24 44 0" stroke="#3949ab" stroke-width="4" fill="none"/>
+    <line x1="42" y1="508" x2="114" y2="508" stroke="#3949ab" stroke-width="2"/>
+    <rect x="132" y="482" width="24" height="54" rx="6" fill="#4fc3f7"/>
+    <rect x="132" y="500" width="24" height="14" fill="#ffffff"/>
+    <rect x="137" y="470" width="14" height="13" rx="2" fill="#1565c0"/>
+  </g>
+</svg>

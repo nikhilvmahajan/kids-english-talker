@@ -30,6 +30,17 @@ Measured on the author's setup (RTX 3060 12 GB, phone on home Wi-Fi): Toffee's f
 - Toffee does not end every reply with a question. In every second turn of free talk, it says back what the child said, tells a small pretend thing about itself and says "Your turn!"; the code removes any question from that reply (not from a reply to a hurt child, or a "did not understand" reply).
 - Toffee's words follow how the child talks in this session, not the child's age.
 
+## Picture talk
+
+- Toffee draws a picture on the screen, line by line with a pencil, then asks the child to tell everything they see. The pictures are 20 SVG files in `talker/pictures/` (for example a park, a busy street, a kitchen, a farm, a railway station, a cricket match, a rocket in space), drawn by Claude ahead of time. A list in `pictures.json` gives the things in each picture.
+- The child talks with no interruption. After each turn, the code says back what is new ("Yes, the ducks!") and asks the child to go on. No language model is used for this.
+- A turn with nothing new gets a hint ("Look up in the sky!"), and that part of the picture wiggles. The picture ends when the child names 3 in 4 of the things, says "I am done", or has 2 turns in a row with nothing new.
+- A turn with nothing new, or with a worry word ("scared", "hit", "sad"), goes to the local model first. So a hurt, scared or sad child gets the same gentle reply as in free talk.
+- A parent approves each picture on the page `/pictures` before a child sees it. A child does not see the same picture again for 20 days. Toffee shows one picture in a session, offered first when one is open.
+- When the picture ends, the screen shows two blocks: "Toffee heard" (the child's sentences as the speech-to-text wrote them) and "Say it like this" (the same sentences in correct English, from the local model). Toffee reads only the corrected block, and each word lights up as Toffee says it. Words that the model changed or added are green and underlined.
+- Code checks each corrected sentence. A sentence with a new idea, a bad word, a personal detail or a number of 3 or more digits is left out. If the model fails, there is no review, and Toffee offers the next game as before. Toffee gives no review to a hurt, scared or sad child.
+- The voice gives no time for each word. The page spreads a sentence's words over its sound, so the light can be up to about a quarter of a second early or late.
+
 ## Privacy and safety design
 
 - Every child plays with a parent's consent.
@@ -39,7 +50,9 @@ Measured on the author's setup (RTX 3060 12 GB, phone on home Wi-Fi): Toffee's f
 - The English level: at the end of a session, the local model rates the child's English from the child's own lines in free talk, Teach Toffee and Story together. When the last 3 ratings agree on another level, the parent menu (long press on the name) suggests one step toward it. Only a parent changes the level. The page shows the suggestion; nothing leaves the computer.
 - To check for repeated questions, the talker reads Toffee's own questions from the child's last 3 saved talks, on the same computer.
 - The character instructions (`talker/persona.txt`) forbid asking for a surname, address, school or phone number, secrets, scary stories and bad words. If a child is hurt, scared or sad, Toffee says sorry and asks them to tell a family grown-up "or another grown-up you trust". Code checks back up the most important rules, because the model follows instructions most of the time, not every time.
-- Rewards are for effort, never correctness: stars for speaking, stickers for milestones, no leaderboard between children, no penalty for a missed day.
+- Rewards are for effort, never correctness: stickers for milestones, no leaderboard between children, no penalty for a missed day.
+- Stars: one star for a turn of at least 3, 4, 6 or 8 words, for levels 1 to 4, and one star for each new day played. The level for stars comes from the local model's last 3 ratings of the child's English (the lower middle one). Before the first rating, it is the level the parent set. So stars get harder as the child's English grows.
+- Toffee does not talk about stars or stickers. The page shows them.
 - Screen time: after 15 minutes Toffee gets sleepy and says goodbye; the session ends and the GPU is freed. The "End" button also frees all GPU memory (the models run in separate processes that stop).
 - Before it starts, the talker checks that no other big GPU job is running; if one is, it says "not now".
 - Parents should agree before their child uses it, and an adult should stay nearby.
@@ -83,7 +96,7 @@ To start the talker at boot (as a systemd user service) and to put Toffee on a p
 
 | Folder | What it is |
 |---|---|
-| `talker/` | The app: `web.py` (always on, no GPU), `stt_service.py` (Whisper), `tts_service.py` (voice), `static/index.html` (the page with the animated cat), `persona.txt`, `activities.json` (the games), `config.json`. Tests: `test_talker.py` (offline, no GPU: fakes for the models and services) and `test_page.py` (the page in headless Firefox) |
+| `talker/` | The app: `web.py` (always on, no GPU), `stt_service.py` (Whisper), `tts_service.py` (voice), `static/index.html` (the page with the animated cat), `persona.txt`, `activities.json` (the games), `config.json`, `pictures/` (picture talk: SVG files and `pictures.json`), `static/pictures.html` (the parent's approval page). Tests: `test_talker.py` (offline, no GPU: fakes for the models and services) and `test_page.py` (the page in headless Firefox) |
 | `k_t1/` | Test: phone → desktop → phone round trip and a network stall test (found that Wi-Fi power saving on the desktop caused multi-second stalls) |
 | `k_t2/` | Test: Whisper speed and accuracy on the phone (read sentences and free talk) |
 | `k_t3/` | Tests: voice candidates (Kokoro, Indic Parler-TTS), Priya with pitch raised, time to first sound |
@@ -91,7 +104,7 @@ To start the talker at boot (as a systemd user service) and to put Toffee on a p
 | `load_creds.py` | Copies `KEY=VALUE` lines from `credentials.cred` into `.env`; prints key names only |
 | `deploy/` | `kids-talker.service`: systemd user service for the web process (models still load only on Start) |
 
-Tests that touch profiles must set `TALKER_PROFILES` to a separate file, so they never change real children's data.
+Tests that touch profiles must set `TALKER_PROFILES` to a separate file, so they never change real children's data. Tests also set `TALKER_TALKS` (saved talk) and `TALKER_APPROVED` (picture approvals) to temp paths.
 
 ## Models and licences
 
@@ -124,6 +137,8 @@ Comments refer to the author's design log. The ones that appear in the code:
 | K-D13 | 15-minute limit with a playful goodbye. |
 | K-D19 | 5 short games, shuffled at each Start, offered one at a time; the child answers by voice. |
 | K-D20 | The level follows the child's English, not the age: the local model rates each session, and the parent accepts a suggested level. |
+| K-D22 | Stars: one for a turn long enough for the child's level (set by the local model's ratings); Toffee does not talk about stars or stickers. |
+| K-D23 | Picture talk: Toffee draws a picture and the child describes it with no interruption; a parent approves each picture; 20 days before a child sees the same picture again. At the end, the screen shows the child's sentences and the corrected ones; Toffee reads the corrected ones. |
 | K-Q1 | Children's ages and levels (6 to 10). |
 | K-T1 … K-T7 | The tests in `k_t1` … `k_t4` and the talker build. |
 

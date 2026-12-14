@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toffee's pictures</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #fff8ec; --fg: #3a2a1a; --muted: #8a7a6a; --card: #ffffff; --line: #ecdcc6; --ok: #2e7d32; --btn: #f39a3d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #20180f; --fg: #f6ead8; --muted: #b7a58f; --card: #33271b; --line: #4a3a28; --ok: #81c784; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 16px 32px; background: var(--bg); color: var(--fg); font: 17px/1.45 system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 4px 0 6px; }
+  p { color: var(--muted); margin: 4px 0 14px; }
+  #list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+  .card img { display: block; width: 100%; height: auto; background: #ffffff; }
+  .info { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .title { font-weight: 700; }
+  .state { font-size: 0.9rem; color: var(--muted); }
+  .state.on { color: var(--ok); font-weight: 700; }
+  button { font: inherit; font-weight: 700; padding: 9px 14px; border-radius: 12px; border: 0; background: var(--btn); color: #2a1a08; cursor: pointer; }
+  button.off { background: var(--line); color: var(--fg); }
+  button:disabled { opacity: 0.5; }
+  #msg { min-height: 1.3em; color: #c62828; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Toffee's pictures</h1>
+  <p>Toffee draws one picture in a session, and the child tells what they see. A child sees only the pictures you
+     approve here, and not the same picture again for 20 days. A change applies from the next picture.</p>
+  <div id="msg"></div>
+  <div id="list"></div>
+  <p><a href="./">Back to Toffee</a></p>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+
+async function api(path, opts) {
+  const r = await fetch(path, { cache: "no-store", ...opts });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+  return body;
+}
+
+function card(p) {
+  const c = document.createElement("div");
+  c.className = "card";
+  const img = document.createElement("img");
+  img.src = `picture/${encodeURIComponent(p.id)}`;
+  img.alt = `Toffee's picture: ${p.title}`;
+  img.loading = "lazy";
+  const info = document.createElement("div");
+  info.className = "info";
+  const title = document.createElement("div");
+  title.className = "title";
+  title.textContent = `${p.title[0].toUpperCase()}${p.title.slice(1)} (${p.things} things to find)`;
+  const state = document.createElement("div");
+  const btn = document.createElement("button");
+  const show = (on) => {
+    state.className = on ? "state on" : "state";
+    state.textContent = on ? "Approved: children can see it" : "Not approved: children do not see it";
+    btn.className = on ? "off" : "";
+    btn.textContent = on ? "Take back the approval" : "Approve";
+  };
+  show(p.approved);
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    $("#msg").textContent = "";
+    try {
+      const r = await api("pictures/approve", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ id: p.id, approved: !p.approved }) });
+      p.approved = r.approved;
+      show(p.approved);
+    } catch (e) { $("#msg").textContent = e.message; }
+    btn.disabled = false;
+  });
+  info.append(title, state, btn);
+  c.append(img, info);
+  return c;
+}
+
+(async () => {
+  try {
+    const r = await api("pictures.json");
+    if (!r.pictures.length) $("#msg").textContent = "There are no pictures yet.";
+    $("#list").replaceChildren(...r.pictures.map(card));
+  } catch (e) { $("#msg").textContent = `Could not load the pictures: ${e.message}`; }
+})();
+</script>
+</body>
+</html>

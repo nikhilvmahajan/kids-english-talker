@@ -30,3 +30,7 @@ k_t4/grading_key.json
 
 # The private project log; the README is the public description
 kids_english.md
+
+# The parent picture approvals (K-D23): local choice, not part of the code
+talker/pictures/approved.json
+talker/pictures/approved.tmp
